@@ -1,18 +1,18 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Flight Agent — book flights in plain English</title>
+<title>Flight Agent — book flights in plain English · by SumThing Data</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <style>
-  :root { --bg:#0d1522; --card:#182238; --line:#2b3852; --text:#e8edf5;
-          --muted:#93a3bd; --accent:#2f6fed; --input:#0d1220; }
-  body.light { --bg:#f2f4f8; --card:#fff; --line:#d5dce8; --text:#182238; --muted:#5a6a85; --input:#fff; }
+  :root { --bg:#0e1420; --card:#16202f; --card2:#1d2a3f; --line:#26344a; --text:#e8edf5;
+          --muted:#9fb3c8; --accent:#2f6fed; --green:#7fd08c; --input:#0b111d; }
+  body.light { --bg:#f2f4f8; --card:#fff; --card2:#eef1f6; --line:#d5dce8; --text:#182238; --muted:#5a6a85; --input:#fff; }
   * { box-sizing:border-box; }
   body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--text); }
   header { padding:22px 28px 6px; }
   h1 { margin:0; font-size:24px; }
   header p { color:var(--muted); margin:6px 0 0; }
-  main { display:grid; grid-template-columns:repeat(auto-fit,minmax(340px,1fr)); gap:16px; padding:18px 28px 30px; }
+  main { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr)); gap:16px; padding:18px 28px 30px; }
   section { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px 18px; }
   h2 { margin:0 0 4px; font-size:16px; }
   section p.hint { color:var(--muted); font-size:13px; margin:0 0 10px; }
@@ -28,12 +28,21 @@
   .route h3 { margin:0 0 2px; font-size:15px; }
   table { width:100%; border-collapse:collapse; font-size:13.5px; }
   td, th { padding:6px 4px; border-bottom:1px solid var(--line); text-align:left; }
-  a { color:#7aa7ff; }
+  a { color:#7fb0ff; }
+  footer { padding:2px 28px 28px; color:var(--muted); font-size:13px; line-height:1.6; }
+  .brand { color:var(--green); font-weight:600; }
+  @media (max-width:560px) {
+    header { padding:16px 16px 4px; }
+    main { padding:14px 14px 22px; }
+    footer { padding:2px 16px 22px; }
+    .row { flex-wrap:wrap; }
+  }
 </style></head>
 <body>
 <header>
   <h1>✈️ Flight Agent</h1>
   <p>Describe a trip in plain English — get taken to a pre-filled booking page, watch prices, and keep it all personalized. <span class="small">(Runs entirely in your browser; accounts and watches are saved on this device.)</span></p>
+  <p class="small" style="margin-top:8px">By <a class="brand" href="https://linktr.ee/sumthingdata" target="_blank" style="text-decoration:none">SumThing Data</a> — Your numbers, explained.</p>
   <div id="authBar" style="margin-top:12px"></div>
 </header>
 <main>
@@ -121,11 +130,25 @@
     <p class="small">Get it in the repo: <a href="https://github.com/frankrcihon-afk/flight-agent" target="_blank">Android (Kotlin/ARCore) and iOS (SwiftUI/ARKit) apps</a> — open them in Android Studio / Xcode and run on your phone.</p>
   </section>
 </main>
+<footer>
+  ✈️ Flight Agent is a <a class="brand" href="https://linktr.ee/sumthingdata" target="_blank" style="text-decoration:none">SumThing Data</a> tool — “Your numbers, explained.” More tools, products and data services: <a href="https://linktr.ee/sumthingdata" target="_blank">linktr.ee/sumthingdata</a> · <a href="https://github.com/frankrcihon-afk/flight-agent" target="_blank">Source on GitHub</a>
+</footer>
 <script>
 // ---------- accounts (same local-account pattern as the job agent) ----------
-let NS = localStorage.getItem('fa:session') || sessionStorage.getItem('fa:session') || 'guest';
-function sget(k, fb) { const v = localStorage.getItem(`fa:${NS}:${k}`); return v ? JSON.parse(v) : fb; }
-function sset(k, v) { localStorage.setItem(`fa:${NS}:${k}`, JSON.stringify(v)); sbSync(k, v); }
+// Storage can throw (private mode, quota, blocked cookies) — never let it crash the app.
+function lsGet(store, k) { try { return store.getItem(k); } catch (e) { return null; } }
+function lsSet(store, k, v) { try { store.setItem(k, v); } catch (e) { /* run on without persistence */ } }
+function lsDel(store, k) { try { store.removeItem(k); } catch (e) {} }
+let NS = lsGet(localStorage, 'fa:session') || lsGet(sessionStorage, 'fa:session') || 'guest';
+function sget(k, fb) { try { const v = lsGet(localStorage, `fa:${NS}:${k}`); return v ? JSON.parse(v) : fb; } catch (e) { return fb; } }
+function sset(k, v) { lsSet(localStorage, `fa:${NS}:${k}`, JSON.stringify(v)); sbSync(k, v); }
+// Every external call gets a timeout so a slow/down API can never hang the page.
+async function fetchT(url, opts = {}, ms = 12000) {
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), ms);
+  try { return await fetch(url, { ...opts, signal: ctl.signal }); }
+  finally { clearTimeout(t); }
+}
 
 // ---------- real backend (Supabase, shared with the job site) ----------
 // Site owner: paste the same Project URL + anon key here (see the
@@ -147,13 +170,15 @@ async function sbOnSession(session) {
   if (session && session.user) {
     SB_USER = session.user;
     NS = 'sb:' + session.user.id;
-    localStorage.setItem('fa:session', NS);
-    const { data } = await SB.from('user_data').select('data')
-      .eq('user_id', SB_USER.id).eq('kind', 'flight_watches').single();
-    if (data) localStorage.setItem(`fa:${NS}:watches`, JSON.stringify(data.data));
+    lsSet(localStorage, 'fa:session', NS);
+    try {
+      const { data } = await SB.from('user_data').select('data')
+        .eq('user_id', SB_USER.id).eq('kind', 'flight_watches').single();
+      if (data) lsSet(localStorage, `fa:${NS}:watches`, JSON.stringify(data.data));
+    } catch (e) { /* cloud copy unavailable — local watches remain the fallback */ }
   } else {
     SB_USER = null;
-    if (NS.startsWith('sb:')) { NS = 'guest'; localStorage.removeItem('fa:session'); }
+    if (NS.startsWith('sb:')) { NS = 'guest'; lsDel(localStorage, 'fa:session'); }
   }
   reloadUser();
 }
@@ -161,7 +186,7 @@ async function sbGoogle() {
   await SB.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.href } });
 }
 let WATCHES = sget('watches', []);
-function getUsers() { return JSON.parse(localStorage.getItem('fa:users') || '{}'); }
+function getUsers() { try { return JSON.parse(lsGet(localStorage, 'fa:users') || '{}'); } catch (e) { return {}; } }
 function hashPw(pw) { let h = 0; for (let i = 0; i < pw.length; i++) h = (h * 31 + pw.charCodeAt(i)) | 0; return 'h' + h; }
 function renderAuth() {
   const bar = document.getElementById('authBar');
@@ -209,8 +234,8 @@ async function signUp() {
   if (!name || !pw) { alert('Pick a username and a password.'); return; }
   const users = getUsers();
   if (users[name]) { alert('That username is taken on this device — sign in instead.'); return; }
-  users[name] = hashPw(pw); localStorage.setItem('fa:users', JSON.stringify(users));
-  NS = name; localStorage.setItem('fa:session', name); reloadUser();
+  users[name] = hashPw(pw); lsSet(localStorage, 'fa:users', JSON.stringify(users));
+  NS = name; lsSet(localStorage, 'fa:session', name); reloadUser();
   alert(`Account saved ✓ — welcome, ${name}. Your account lives on this device and you'll stay signed in on your next visit.`);
 }
 async function signIn() {
@@ -221,9 +246,9 @@ async function signIn() {
     return;
   }
   if (getUsers()[name] !== hashPw(pw)) { alert('No match for that username and password on this device.'); return; }
-  NS = name; localStorage.setItem('fa:session', name); reloadUser();
+  NS = name; lsSet(localStorage, 'fa:session', name); reloadUser();
 }
-async function signOut() { if (SB) { await SB.auth.signOut(); return; } NS = 'guest'; localStorage.removeItem('fa:session'); sessionStorage.removeItem('fa:session'); reloadUser(); }
+async function signOut() { if (SB) { await SB.auth.signOut(); return; } NS = 'guest'; lsDel(localStorage, 'fa:session'); lsDel(sessionStorage, 'fa:session'); reloadUser(); }
 
 // ---------- natural-language trip parser (JS twin of flight_agent.py) ----------
 const AIRPORTS = { 'newark':'EWR','new york':'JFK','nyc':'JFK','jfk':'JFK','la guardia':'LGA',
@@ -272,7 +297,7 @@ function parseDates(text) {
   }
   return [...found.values()].sort((a, b) => a - b);
 }
-const iso = d => d.toISOString().slice(0, 10);
+const iso = d => d ? d.toISOString().slice(0, 10) : '';
 function parseRequest(raw) {
   const t = ' ' + raw.toLowerCase() + ' ';
   const dates = parseDates(t);
@@ -298,7 +323,12 @@ function bookingUrl(trip) {
 }
 let CURRENT = null;
 function understand() {
-  const trip = parseRequest(document.getElementById('request').value);
+  const rawReq = document.getElementById('request').value.trim();
+  if (!rawReq) {
+    document.getElementById('tripOut').innerHTML = '<p class="small">Type a trip first — e.g. “from Newark to Chicago on Dec 20, back Dec 27, 2 people” — or describe a vibe (“somewhere warm in March”, “a ski town with breweries”) and I’ll suggest real places.</p>';
+    return;
+  }
+  const trip = parseRequest(rawReq);
   CURRENT = trip;
   LAST_TRIP = trip;
   const out = document.getElementById('tripOut');
@@ -481,7 +511,7 @@ async function loadDestWeather() {
     const d = DEST_DB[el.id.slice(3)];
     if (!d) continue;
     try {
-      const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${d.lat}&longitude=${d.lon}&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min&temperature_unit=fahrenheit&forecast_days=3&timezone=auto`);
+      const r = await fetchT(`https://api.open-meteo.com/v1/forecast?latitude=${d.lat}&longitude=${d.lon}&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min&temperature_unit=fahrenheit&forecast_days=3&timezone=auto`);
       const j = await r.json();
       const now = Math.round(j.current.temperature_2m);
       const hi = Math.round(j.daily.temperature_2m_max[0]);
@@ -558,7 +588,7 @@ function bodyLabel(offer) {
 // every fare, and those are labeled rather than silently treated as matches.
 async function kiwiBest(from, to, dep, ret, pax) {
   const data = await kiwiSearch(from, to, dep, dep, ret, ret, 25, pax);
-  if (!data.length) return null;
+  if (!data || !data.length) return null;
   const shape = f => ({ price: Math.round(f.price), airlines: f.airlines || [],
     equipment: (f.route && f.route[0] && f.route[0].equipment) || null,
     body: classifyBody(f.route && f.route[0] && f.route[0].equipment) });
@@ -580,7 +610,7 @@ async function kiwiSearch(from, to, depFrom, depTo, retFrom, retTo, limit, pax) 
     `&adults=${pax || (CURRENT && CURRENT.pax) || 1}&partner_market=us&locale=en`;
   if (retFrom) url += `&return_from=${dmy(retFrom)}&return_to=${dmy(retTo || retFrom)}&flight_type=round`;
   else url += '&flight_type=oneway';
-  const r = await fetch(url, { headers: { apikey: key } });
+  const r = await fetchT(url, { headers: { apikey: key } }, 15000);
   if (!r.ok) throw new Error('Kiwi ' + r.status);
   return (await r.json()).data || [];
 }
@@ -718,7 +748,7 @@ async function priceOutlook() {
   const key = anthKey();
   if (key) {
     try {
-      const r = await fetch('https://api.anthropic.com/v1/messages', {
+      const r = await fetchT('https://api.anthropic.com/v1/messages', {
         method: 'POST',
         headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01',
           'anthropic-dangerous-direct-browser-access': 'true', 'content-type': 'application/json' },
@@ -727,7 +757,7 @@ async function priceOutlook() {
             `Route ${trip.origin} to ${trip.destination}, departing ${iso(trip.depart)} (${daysOut} days from now)${price ? `, current cheapest fare $${price}` : ''}. ` +
             `Estimate the probability (0-100) that the fare drops at least 5% before it starts its final pre-departure climb, using typical airline pricing patterns (advance-purchase windows at 21/14/7 days, day-of-week and seasonality effects). ` +
             `Reply ONLY with JSON: {"probability": <int>, "reason": "<one sentence>"}` }] })
-      });
+      }, 20000);
       const j = await r.json();
       const parsed = JSON.parse((j.content[0].text || '').match(/\{[\s\S]*\}/)[0]);
       out.innerHTML = outlookHtml(trip, price, parsed.probability, parsed.reason, 'AI estimate (Claude, with your key)');
@@ -836,20 +866,25 @@ function popOutTracker() {
   window.open(location.pathname + (fn ? '?track=' + encodeURIComponent(fn) : ''), '_blank', 'width=460,height=700');
 }
 
-renderAuth();
+function safe(fn) { try { fn(); } catch (e) { console.warn('Flight Agent: one feature failed to start; the rest of the page is unaffected.', e); } }
+safe(renderAuth);
 if (SB) {
-  SB.auth.getSession().then(({ data }) => sbOnSession(data.session));
-  SB.auth.onAuthStateChange((_event, session) => sbOnSession(session));
+  SB.auth.getSession().then(({ data }) => sbOnSession(data.session)).catch(() => {});
+  SB.auth.onAuthStateChange((_event, session) => { sbOnSession(session).catch(() => {}); });
 }
-renderWatches();
-renderRoutes();
-loadRoutePrices();
-document.getElementById('kiwiKey').value = kiwiKey();
-document.getElementById('anthKey').value = anthKey();
-document.getElementById('bodyFilter').value = bodyFilter();
-renderCalendar();
-const trackParam = new URLSearchParams(location.search).get('track');
-if (trackParam) { document.getElementById('flightNo').value = trackParam; trackFlight(); }
-chatBubble('agent', '👋 Tell me what you want to <b>do</b> — snorkeling, skiing, museums, surfing — or where and when. I\'ll match real destinations and pull live weather, prices and booking links.');
+safe(renderWatches);
+safe(renderRoutes);
+safe(() => { loadRoutePrices().catch(() => {}); });
+safe(() => {
+  document.getElementById('kiwiKey').value = kiwiKey();
+  document.getElementById('anthKey').value = anthKey();
+  document.getElementById('bodyFilter').value = bodyFilter();
+});
+safe(renderCalendar);
+safe(() => {
+  const trackParam = new URLSearchParams(location.search).get('track');
+  if (trackParam) { document.getElementById('flightNo').value = trackParam; trackFlight(); }
+});
+safe(() => chatBubble('agent', '👋 Tell me what you want to <b>do</b> — snorkeling, skiing, museums, surfing — or where and when. I\'ll match real destinations and pull live weather, prices and booking links.'));
 </script>
 </body></html>

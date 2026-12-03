@@ -1,5 +1,7 @@
 # Flight Agent — natural language in, booking page out
 
+_By [SumThing Data](https://linktr.ee/sumthingdata) — “Your numbers, explained.”_
+
 Talk to it like a person:
 
 ```bash
