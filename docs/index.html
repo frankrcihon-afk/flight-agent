@@ -535,11 +535,13 @@ let LAST_TRIP = null;
 const WIDE_CODES = ['747', '767', '777', '787', '330', '340', '350', '380'];
 function classifyBody(equipment) {
   if (!equipment) return null;
-  const code = String(equipment).toUpperCase().replace(/[^A-Z0-9]/g, '');
-  const num = code.replace(/^[A-Z]+/, '');
-  if (WIDE_CODES.some(w => num.startsWith(w) || code.includes(w))) return 'wide';
-  if (/^(73|31|32|22|E1|E2|CR|AT|DH|SU9|CS)/.test(num) || /^(A2|A3(?!3|4|5)|B7(?!4|6|7|8)|73)/.test(code)) return 'narrow';
-  return 'narrow'; // anything not a known wide-body is a narrow-body in practice
+  let code = String(equipment).toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (code.startsWith('A') || code.startsWith('B')) code = code.slice(1);
+  code = code.replace(/^[A-Z]+/, m => m); // keep digits-first form
+  const num = code.match(/^\d+/) ? code.match(/^\d+/)[0] : code;
+  // Wide-body families: 747/767/777/787 (74/76/77/78) and A330/A340/A350/A380 (33/34/35/38).
+  if (/^(74|76|77|78|33|34|35|38)/.test(num)) return 'wide';
+  return 'narrow';
 }
 function bodyFilter() { return sget('body_filter', 'any'); }
 function saveBodyFilter() {
