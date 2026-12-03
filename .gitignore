@@ -1,0 +1,6 @@
+__pycache__/
+watchlist.json
+.gradle/
+build/
+app/build/
+local.properties
