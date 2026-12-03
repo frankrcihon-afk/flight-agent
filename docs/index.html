@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flight Agent — book flights in plain English</title>
+<style>
+  :root { --bg:#0d1522; --card:#182238; --line:#2b3852; --text:#e8edf5;
+          --muted:#93a3bd; --accent:#2f6fed; --input:#0d1220; }
+  body.light { --bg:#f2f4f8; --card:#fff; --line:#d5dce8; --text:#182238; --muted:#5a6a85; --input:#fff; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--text); }
+  header { padding:22px 28px 6px; }
+  h1 { margin:0; font-size:24px; }
+  header p { color:var(--muted); margin:6px 0 0; }
+  main { display:grid; grid-template-columns:repeat(auto-fit,minmax(340px,1fr)); gap:16px; padding:18px 28px 30px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px 18px; }
+  h2 { margin:0 0 4px; font-size:16px; }
+  section p.hint { color:var(--muted); font-size:13px; margin:0 0 10px; }
+  textarea, input, select { width:100%; background:var(--input); color:var(--text); border:1px solid var(--line);
+    border-radius:8px; padding:9px 10px; font:inherit; font-size:14px; margin-bottom:8px; }
+  button { background:var(--accent); color:#fff; border:0; border-radius:8px; padding:9px 16px; font:inherit; font-size:14px; cursor:pointer; }
+  button.ghost { background:transparent; border:1px solid var(--line); color:var(--text); }
+  .row { display:flex; gap:8px; } .row > * { flex:1; }
+  .small { color:var(--muted); font-size:12.5px; }
+  .out { margin-top:10px; }
+  .routegrid { display:grid; grid-template-columns:repeat(auto-fill,minmax(220px,1fr)); gap:10px; }
+  .route { border:1px solid var(--line); border-radius:10px; padding:12px; background:var(--input); }
+  .route h3 { margin:0 0 2px; font-size:15px; }
+  table { width:100%; border-collapse:collapse; font-size:13.5px; }
+  td, th { padding:6px 4px; border-bottom:1px solid var(--line); text-align:left; }
+  a { color:#7aa7ff; }
+</style></head>
+<body>
+<header>
+  <h1>✈️ Flight Agent</h1>
+  <p>Describe a trip in plain English — get taken to a pre-filled booking page, watch prices, and keep it all personalized. <span class="small">(Runs entirely in your browser; accounts and watches are saved on this device.)</span></p>
+  <div id="authBar" style="margin-top:12px"></div>
+</header>
+<main>
+  <section>
+    <h2>Book a flight in plain English</h2>
+    <p class="hint">Try: "from Newark to Chicago on Dec 20, back Dec 27, 2 people, business class" — or "one way to Miami next Friday".</p>
+    <textarea id="request" placeholder="Describe your trip…"></textarea>
+    <button onclick="understand()">Understand my trip</button>
+    <div class="out" id="tripOut"></div>
+  </section>
+
+  <section style="grid-column:1/-1">
+    <h2>🌟 Recommended routes for you</h2>
+    <p class="hint">Popular routes from your home airport (Newark · EWR), set for the next long weekend. Live fares are on the booking page — no prices are invented here.</p>
+    <div class="routegrid" id="routeGrid"></div>
+  </section>
+
+  <section>
+    <h2>Price watchlist</h2>
+    <p class="hint">Trips you're watching with the best price you've seen. Check a watch to jump to live fares; if they've dropped, book before they climb back.</p>
+    <div class="out" id="watchOut"></div>
+  </section>
+
+  <section>
+    <h2>🧳 AR Luggage Sizer</h2>
+    <p class="hint">Will your bag fit the overhead bin? The companion apps measure it through your camera and check it against airline carry-on limits.</p>
+    <p class="small">Get it in the repo: <a href="https://github.com/frankrcihon-afk/flight-agent" target="_blank">Android (Kotlin/ARCore) and iOS (SwiftUI/ARKit) apps</a> — open them in Android Studio / Xcode and run on your phone.</p>
+  </section>
+</main>
+<script>
+// ---------- accounts (same local-account pattern as the job agent) ----------
+let NS = sessionStorage.getItem('fa:session') || 'guest';
+function sget(k, fb) { const v = localStorage.getItem(`fa:${NS}:${k}`); return v ? JSON.parse(v) : fb; }
+function sset(k, v) { localStorage.setItem(`fa:${NS}:${k}`, JSON.stringify(v)); }
+let WATCHES = sget('watches', []);
+function getUsers() { return JSON.parse(localStorage.getItem('fa:users') || '{}'); }
+function hashPw(pw) { let h = 0; for (let i = 0; i < pw.length; i++) h = (h * 31 + pw.charCodeAt(i)) | 0; return 'h' + h; }
+function renderAuth() {
+  const bar = document.getElementById('authBar');
+  if (NS !== 'guest') {
+    bar.innerHTML = `<span class="small">👋 Signed in as <b>${NS}</b> — your watchlist and recommendations are yours.</span>
+      <button onclick="signOut()" style="padding:5px 12px; font-size:13px">Sign out</button>`;
+  } else {
+    bar.innerHTML = `<div class="row" style="max-width:560px">
+        <input id="authName" placeholder="Username">
+        <input id="authPw" type="password" placeholder="Password">
+        <button onclick="signIn()">Sign in</button>
+        <button class="ghost" onclick="signUp()">Create account</button>
+      </div>
+      <span class="small">Sign in for a personalized experience — your own price watchlist. Guest watches stay separate.</span>`;
+  }
+}
+function reloadUser() { WATCHES = sget('watches', []); renderAuth(); renderWatches(); }
+function signUp() {
+  const name = authName.value.trim(), pw = authPw.value;
+  if (!name || !pw) { alert('Pick a username and a password.'); return; }
+  const users = getUsers();
+  if (users[name]) { alert('That username is taken on this device — sign in instead.'); return; }
+  users[name] = hashPw(pw); localStorage.setItem('fa:users', JSON.stringify(users));
+  NS = name; sessionStorage.setItem('fa:session', name); reloadUser();
+}
+function signIn() {
+  const name = authName.value.trim(), pw = authPw.value;
+  if (getUsers()[name] !== hashPw(pw)) { alert('No match for that username and password on this device.'); return; }
+  NS = name; sessionStorage.setItem('fa:session', name); reloadUser();
+}
+function signOut() { NS = 'guest'; sessionStorage.removeItem('fa:session'); reloadUser(); }
+
+// ---------- natural-language trip parser (JS twin of flight_agent.py) ----------
+const AIRPORTS = { 'newark':'EWR','new york':'JFK','nyc':'JFK','jfk':'JFK','la guardia':'LGA',
+  'chicago':'ORD',"o'hare":'ORD','midway':'MDW','los angeles':'LAX','lax':'LAX','san francisco':'SFO',
+  'boston':'BOS','washington':'DCA','dulles':'IAD','atlanta':'ATL','dallas':'DFW','houston':'IAH',
+  'denver':'DEN','seattle':'SEA','miami':'MIA','orlando':'MCO','las vegas':'LAS','phoenix':'PHX',
+  'philadelphia':'PHL','charlotte':'CLT','minneapolis':'MSP','detroit':'DTW','san diego':'SAN',
+  'austin':'AUS','nashville':'BNA','london':'LHR','paris':'CDG','toronto':'YYZ' };
+const MONTHS = ['january','february','march','april','may','june','july','august','september','october','november','december'];
+const MONTH_NUM = {}; MONTHS.forEach((m, i) => { MONTH_NUM[m] = i + 1; MONTH_NUM[m.slice(0, 3)] = i + 1; });
+const WEEKDAYS = { monday:1, tuesday:2, wednesday:3, thursday:4, friday:5, saturday:6, sunday:0 };
+const HOME = 'EWR';
+function firstAirport(segment) {
+  let best = null, bestPos = Infinity;
+  for (const [name, code] of Object.entries(AIRPORTS)) {
+    if (!code) continue;
+    const pos = segment.indexOf(name);
+    if (pos !== -1 && pos < bestPos) { best = code; bestPos = pos; }
+  }
+  if (!best) { const m = segment.match(/\b([A-Z]{3})\b/); if (m) best = m[1]; }
+  return best;
+}
+function afterKeyword(text, kw) {
+  const i = text.indexOf(kw);
+  return i === -1 ? null : firstAirport(text.slice(i + kw.length));
+}
+function smartDate(month, day, year) {
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  if (year) return new Date(year, month - 1, day);
+  let d = new Date(today.getFullYear(), month - 1, day);
+  if (d < today) d = new Date(today.getFullYear() + 1, month - 1, day);
+  return d;
+}
+function parseDates(text) {
+  const found = new Map();
+  const put = d => found.set(d.toDateString(), d);
+  for (const m of text.matchAll(/(20\d{2})-(\d{1,2})-(\d{1,2})/g))
+    put(new Date(+m[1], +m[2] - 1, +m[3]));
+  const alt = Object.keys(MONTH_NUM).join('|');
+  for (const m of text.matchAll(new RegExp(`(${alt})\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(20\\d{2}))?`, 'g')))
+    put(smartDate(MONTH_NUM[m[1]], +m[2], m[3] ? +m[3] : null));
+  if (text.includes('tomorrow')) { const d = new Date(); d.setDate(d.getDate() + 1); put(d); }
+  for (const m of text.matchAll(/next\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday)/g)) {
+    const d = new Date(); let delta = (WEEKDAYS[m[1]] - d.getDay() + 7) % 7 || 7;
+    d.setDate(d.getDate() + delta); put(d);
+  }
+  return [...found.values()].sort((a, b) => a - b);
+}
+const iso = d => d.toISOString().slice(0, 10);
+function parseRequest(raw) {
+  const t = ' ' + raw.toLowerCase() + ' ';
+  const dates = parseDates(t);
+  const oneWay = t.includes('one way') || t.includes('one-way');
+  let pax = 1;
+  const pm = t.match(/(\d+)\s*(people|persons|passengers|adults|travelers|travellers)/);
+  if (pm) pax = +pm[1];
+  const cabin = ['premium economy', 'business', 'first', 'economy'].find(c => t.includes(c)) || 'economy';
+  let origin = afterKeyword(t, ' from ');
+  let destination = afterKeyword(t, ' to ');
+  if (!destination && !origin) destination = firstAirport(t);
+  if (!origin) origin = HOME;
+  return { origin, destination, depart: dates[0] || null,
+           ret: (!oneWay && dates[1]) ? dates[1] : null, pax, cabin, oneWay };
+}
+function bookingUrl(trip) {
+  let q = `Flights from ${trip.origin} to ${trip.destination} on ${iso(trip.depart)}`;
+  if (trip.ret) q += ` returning ${iso(trip.ret)}`;
+  if (trip.oneWay) q += ' one way';
+  if (trip.pax > 1) q += ` for ${trip.pax} passengers`;
+  if (trip.cabin !== 'economy') q += ` ${trip.cabin} class`;
+  return 'https://www.google.com/travel/flights?q=' + encodeURIComponent(q);
+}
+let CURRENT = null;
+function understand() {
+  const trip = parseRequest(document.getElementById('request').value);
+  CURRENT = trip;
+  const out = document.getElementById('tripOut');
+  const fmt = d => d ? d.toLocaleDateString(undefined, { weekday:'short', month:'short', day:'numeric', year:'numeric' }) : '?';
+  let html = `<p><b>${trip.origin} → ${trip.destination || '?'}</b> · depart ${fmt(trip.depart)}` +
+    (trip.ret ? ` · return ${fmt(trip.ret)}` : trip.oneWay ? ' · one way' : '') +
+    ` · ${trip.pax} passenger(s), ${trip.cabin}</p>`;
+  if (trip.destination && trip.depart) {
+    html += `<button onclick="window.open(bookingUrl(CURRENT), '_blank')">Open the booking page</button>
+      <div class="row" style="margin-top:8px">
+        <input id="watchPrice" type="number" placeholder="Best price you saw ($)">
+        <button class="ghost" onclick="addWatch()">＋ Watch this trip's price</button>
+      </div>`;
+  } else {
+    html += '<p class="small">Add a destination and a date and I\'ll build the booking link — I won\'t guess either.</p>';
+  }
+  out.innerHTML = html;
+}
+function addWatch() {
+  const price = parseFloat(document.getElementById('watchPrice').value);
+  if (!price || !CURRENT) { alert('Enter the best price you saw first.'); return; }
+  WATCHES.push({ label: `${CURRENT.origin} → ${CURRENT.destination} on ${iso(CURRENT.depart)}`,
+                 baseline: price, url: bookingUrl(CURRENT) });
+  sset('watches', WATCHES); renderWatches();
+}
+function renderWatches() {
+  const out = document.getElementById('watchOut');
+  if (!WATCHES.length) { out.innerHTML = '<span class="small">Nothing watched yet.</span>'; return; }
+  out.innerHTML = '<table>' + WATCHES.map((w, i) =>
+    `<tr><td>${w.label}</td><td>below $${w.baseline}</td>
+     <td><a href="${w.url}" target="_blank">Check live fares</a></td>
+     <td><a href="#" onclick="WATCHES.splice(${i},1); sset('watches', WATCHES); renderWatches(); return false">remove</a></td></tr>`
+  ).join('') + '</table>';
+}
+
+// ---------- recommended routes ----------
+function nextWeekend() {
+  const d = new Date(); const delta = (5 - d.getDay() + 7) % 7 || 7; // next Friday
+  const fri = new Date(d); fri.setDate(d.getDate() + delta);
+  const sun = new Date(fri); sun.setDate(fri.getDate() + 2);
+  return [fri, sun];
+}
+const ROUTES = [
+  ['Chicago', 'ORD', 'The Bean, deep dish, and the riverwalk'],
+  ['Miami', 'MIA', 'Beaches and Art Deco in South Beach'],
+  ['Orlando', 'MCO', 'Theme-park weekend capital'],
+  ['Boston', 'BOS', 'History, seafood, and Fenway'],
+  ['Atlanta', 'ATL', 'The world\'s busiest hub — easy connections'],
+  ['Los Angeles', 'LAX', 'Sun, coast, and the Getty'],
+  ['Las Vegas', 'LAS', 'The Strip and Red Rock Canyon'],
+  ['Denver', 'DEN', 'Gateway to the Rockies']
+];
+function renderRoutes() {
+  const [fri, sun] = nextWeekend();
+  document.getElementById('routeGrid').innerHTML = ROUTES.map(([city, code, why]) => {
+    const url = bookingUrl({ origin: HOME, destination: code, depart: fri, ret: sun, pax: 1, cabin: 'economy', oneWay: false });
+    return `<div class="route"><h3>${HOME} → ${code} · ${city}</h3>
+      <div class="small">${why}</div>
+      <div class="small">${iso(fri)} → ${iso(sun)} (next long weekend)</div>
+      <button style="margin-top:8px; padding:6px 12px; font-size:13px" onclick="window.open('${url}', '_blank')">See live fares</button></div>`;
+  }).join('');
+}
+
+renderAuth();
+renderWatches();
+renderRoutes();
+</script>
+</body></html>
