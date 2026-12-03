@@ -2,6 +2,7 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Flight Agent — book flights in plain English</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <style>
   :root { --bg:#0d1522; --card:#182238; --line:#2b3852; --text:#e8edf5;
           --muted:#93a3bd; --accent:#2f6fed; --input:#0d1220; }
@@ -118,12 +119,62 @@
 // ---------- accounts (same local-account pattern as the job agent) ----------
 let NS = localStorage.getItem('fa:session') || sessionStorage.getItem('fa:session') || 'guest';
 function sget(k, fb) { const v = localStorage.getItem(`fa:${NS}:${k}`); return v ? JSON.parse(v) : fb; }
-function sset(k, v) { localStorage.setItem(`fa:${NS}:${k}`, JSON.stringify(v)); }
+function sset(k, v) { localStorage.setItem(`fa:${NS}:${k}`, JSON.stringify(v)); sbSync(k, v); }
+
+// ---------- real backend (Supabase, shared with the job site) ----------
+// Site owner: paste the same Project URL + anon key here (see the
+// agent-sites-backend repo). Until then, local mode. API keys (Kiwi,
+// Anthropic) are NEVER synced — they stay in this browser by design.
+const SUPABASE_URL = '';
+const SUPABASE_ANON_KEY = '';
+let SB = null, SB_USER = null;
+if (SUPABASE_URL && SUPABASE_ANON_KEY && window.supabase)
+  SB = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+async function sbSync(k, v) {
+  if (!SB || !SB_USER || k !== 'watches') return;
+  try {
+    await SB.from('user_data').upsert({ user_id: SB_USER.id, kind: 'flight_watches', data: v, updated_at: new Date().toISOString() });
+  } catch (e) { /* local copy remains the fallback */ }
+}
+async function sbOnSession(session) {
+  if (!SB) return;
+  if (session && session.user) {
+    SB_USER = session.user;
+    NS = 'sb:' + session.user.id;
+    localStorage.setItem('fa:session', NS);
+    const { data } = await SB.from('user_data').select('data')
+      .eq('user_id', SB_USER.id).eq('kind', 'flight_watches').single();
+    if (data) localStorage.setItem(`fa:${NS}:watches`, JSON.stringify(data.data));
+  } else {
+    SB_USER = null;
+    if (NS.startsWith('sb:')) { NS = 'guest'; localStorage.removeItem('fa:session'); }
+  }
+  reloadUser();
+}
+async function sbGoogle() {
+  await SB.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.href } });
+}
 let WATCHES = sget('watches', []);
 function getUsers() { return JSON.parse(localStorage.getItem('fa:users') || '{}'); }
 function hashPw(pw) { let h = 0; for (let i = 0; i < pw.length; i++) h = (h * 31 + pw.charCodeAt(i)) | 0; return 'h' + h; }
 function renderAuth() {
   const bar = document.getElementById('authBar');
+  if (SB) {
+    if (SB_USER) {
+      bar.innerHTML = `<span class="small">👋 Signed in as <b>${SB_USER.email}</b> — cloud account: your watchlist syncs across devices.</span>
+        <button onclick="signOut()" style="padding:5px 12px; font-size:13px">Sign out</button>`;
+    } else {
+      bar.innerHTML = `<div class="row" style="max-width:560px">
+          <input id="authName" placeholder="Email">
+          <input id="authPw" type="password" placeholder="Password">
+          <button onclick="signIn()">Sign in</button>
+          <button class="ghost" onclick="signUp()">Create account</button>
+        </div>
+        <div style="margin-top:8px"><button class="chip" onclick="sbGoogle()">Sign in with Google</button></div>
+        <span class="small">Real accounts on the site's database — they work on any device.</span>`;
+    }
+    return;
+  }
   if (NS !== 'guest') {
     bar.innerHTML = `<span class="small">👋 Signed in as <b>${NS}</b> — your watchlist and recommendations are yours.</span>
       <button onclick="signOut()" style="padding:5px 12px; font-size:13px">Sign out</button>`;
@@ -138,8 +189,17 @@ function renderAuth() {
   }
 }
 function reloadUser() { WATCHES = sget('watches', []); renderAuth(); renderWatches(); const kk = document.getElementById('kiwiKey'); if (kk) { kk.value = kiwiKey(); document.getElementById('anthKey').value = anthKey(); loadRoutePrices(); if (CURRENT) loadDestPrices(CURRENT); } }
-function signUp() {
+async function signUp() {
   const name = document.getElementById('authName').value.trim(), pw = document.getElementById('authPw').value;
+  if (SB) {
+    if (!name || !pw) { alert('Enter an email and a password.'); return; }
+    const { data, error } = await SB.auth.signUp({ email: name, password: pw });
+    if (error) { alert('Sign-up failed: ' + error.message); return; }
+    if (data.user) await SB.from('profiles').upsert({ id: data.user.id, email: name, role: 'seeker' });
+    alert(data.session ? 'Account created in the site database ✓ — you are signed in.' :
+      'Account created ✓ — check your email to confirm it, then sign in.');
+    return;
+  }
   if (!name || !pw) { alert('Pick a username and a password.'); return; }
   const users = getUsers();
   if (users[name]) { alert('That username is taken on this device — sign in instead.'); return; }
@@ -147,12 +207,17 @@ function signUp() {
   NS = name; localStorage.setItem('fa:session', name); reloadUser();
   alert(`Account saved ✓ — welcome, ${name}. Your account lives on this device and you'll stay signed in on your next visit.`);
 }
-function signIn() {
+async function signIn() {
   const name = document.getElementById('authName').value.trim(), pw = document.getElementById('authPw').value;
+  if (SB) {
+    const { error } = await SB.auth.signInWithPassword({ email: name, password: pw });
+    if (error) alert('Sign-in failed: ' + error.message);
+    return;
+  }
   if (getUsers()[name] !== hashPw(pw)) { alert('No match for that username and password on this device.'); return; }
   NS = name; localStorage.setItem('fa:session', name); reloadUser();
 }
-function signOut() { NS = 'guest'; localStorage.removeItem('fa:session'); sessionStorage.removeItem('fa:session'); reloadUser(); }
+async function signOut() { if (SB) { await SB.auth.signOut(); return; } NS = 'guest'; localStorage.removeItem('fa:session'); sessionStorage.removeItem('fa:session'); reloadUser(); }
 
 // ---------- natural-language trip parser (JS twin of flight_agent.py) ----------
 const AIRPORTS = { 'newark':'EWR','new york':'JFK','nyc':'JFK','jfk':'JFK','la guardia':'LGA',
@@ -706,6 +771,10 @@ function popOutTracker() {
 }
 
 renderAuth();
+if (SB) {
+  SB.auth.getSession().then(({ data }) => sbOnSession(data.session));
+  SB.auth.onAuthStateChange((_event, session) => sbOnSession(session));
+}
 renderWatches();
 renderRoutes();
 loadRoutePrices();
