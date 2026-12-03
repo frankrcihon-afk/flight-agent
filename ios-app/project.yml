@@ -1,0 +1,20 @@
+name: FlightAgent
+options:
+  bundleIdPrefix: com.frankcihon
+  deploymentTarget:
+    iOS: "17.0"
+targets:
+  FlightAgent:
+    type: application
+    platform: iOS
+    sources: [Sources]
+    info:
+      path: Sources/Info.plist
+      properties:
+        NSCameraUsageDescription: "The AR luggage sizer uses the camera to measure your bag."
+        UILaunchScreen: {}
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.frankcihon.flightagent
+        SWIFT_VERSION: "5.9"
+        TARGETED_DEVICE_FAMILY: "1,2"
