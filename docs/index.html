@@ -45,6 +45,22 @@
   </section>
 
   <section style="grid-column:1/-1">
+    <h2>💬 Chat with the flight agent</h2>
+    <p class="hint">Talk to it like an airline ChatGPT plugin: describe activities, vibes, places and dates in plain words — “I want to go snorkeling somewhere warm in March”, “ski trip with breweries”, “track UA1234”. It answers with real destination cards, live weather and booking links.</p>
+    <div id="chatLog" style="max-height:420px; overflow-y:auto; padding:4px"></div>
+    <div style="margin:8px 0">
+      <button class="ghost chip" onclick="chatSay('I want to go snorkeling somewhere warm')">🐠 Snorkeling somewhere warm</button>
+      <button class="ghost chip" onclick="chatSay('Ski trip with hiking and breweries')">🎿 Ski + breweries</button>
+      <button class="ghost chip" onclick="chatSay('Museums, history and great food')">🏛️ Museums &amp; food</button>
+      <button class="ghost chip" onclick="chatSay('Surfing and beaches in June')">🏄 Surf trip in June</button>
+    </div>
+    <div class="row">
+      <input id="chatInput" placeholder="Ask for a trip by activity, place, or vibe…" onkeydown="if (event.key === 'Enter') sendChat()">
+      <button onclick="sendChat()">Send</button>
+    </div>
+  </section>
+
+  <section style="grid-column:1/-1">
     <h2>📅 Calendar — pick your dates</h2>
     <p class="hint">Tap a departure day, then a return day. With a destination chosen above and a Kiwi key saved, tap “Load prices” to paint the cheapest one-way fare onto each day.</p>
     <div class="row">
@@ -100,7 +116,7 @@
 </main>
 <script>
 // ---------- accounts (same local-account pattern as the job agent) ----------
-let NS = sessionStorage.getItem('fa:session') || 'guest';
+let NS = localStorage.getItem('fa:session') || sessionStorage.getItem('fa:session') || 'guest';
 function sget(k, fb) { const v = localStorage.getItem(`fa:${NS}:${k}`); return v ? JSON.parse(v) : fb; }
 function sset(k, v) { localStorage.setItem(`fa:${NS}:${k}`, JSON.stringify(v)); }
 let WATCHES = sget('watches', []);
@@ -121,21 +137,22 @@ function renderAuth() {
       <span class="small">Sign in for a personalized experience — your own price watchlist. Guest watches stay separate.</span>`;
   }
 }
-function reloadUser() { WATCHES = sget('watches', []); renderAuth(); renderWatches(); }
+function reloadUser() { WATCHES = sget('watches', []); renderAuth(); renderWatches(); const kk = document.getElementById('kiwiKey'); if (kk) { kk.value = kiwiKey(); document.getElementById('anthKey').value = anthKey(); loadRoutePrices(); if (CURRENT) loadDestPrices(CURRENT); } }
 function signUp() {
-  const name = authName.value.trim(), pw = authPw.value;
+  const name = document.getElementById('authName').value.trim(), pw = document.getElementById('authPw').value;
   if (!name || !pw) { alert('Pick a username and a password.'); return; }
   const users = getUsers();
   if (users[name]) { alert('That username is taken on this device — sign in instead.'); return; }
   users[name] = hashPw(pw); localStorage.setItem('fa:users', JSON.stringify(users));
-  NS = name; sessionStorage.setItem('fa:session', name); reloadUser();
+  NS = name; localStorage.setItem('fa:session', name); reloadUser();
+  alert(`Account saved ✓ — welcome, ${name}. Your account lives on this device and you'll stay signed in on your next visit.`);
 }
 function signIn() {
-  const name = authName.value.trim(), pw = authPw.value;
+  const name = document.getElementById('authName').value.trim(), pw = document.getElementById('authPw').value;
   if (getUsers()[name] !== hashPw(pw)) { alert('No match for that username and password on this device.'); return; }
-  NS = name; sessionStorage.setItem('fa:session', name); reloadUser();
+  NS = name; localStorage.setItem('fa:session', name); reloadUser();
 }
-function signOut() { NS = 'guest'; sessionStorage.removeItem('fa:session'); reloadUser(); }
+function signOut() { NS = 'guest'; localStorage.removeItem('fa:session'); sessionStorage.removeItem('fa:session'); reloadUser(); }
 
 // ---------- natural-language trip parser (JS twin of flight_agent.py) ----------
 const AIRPORTS = { 'newark':'EWR','new york':'JFK','nyc':'JFK','jfk':'JFK','la guardia':'LGA',
@@ -258,37 +275,37 @@ function renderWatches() {
 // ---------- describe-a-destination ("somewhere warm") ----------
 // Destination knowledge base: tags + coordinates (for live weather).
 const DEST_DB = {
-  MIA: { city: 'Miami, FL', tags: ['warm','beach','party','food'], lat: 25.79, lon: -80.29, blurb: 'Beaches, nightlife and year-round warmth.' },
-  FLL: { city: 'Fort Lauderdale, FL', tags: ['warm','beach'], lat: 26.07, lon: -80.15, blurb: 'Quieter beaches, easy Florida sun.' },
-  MCO: { city: 'Orlando, FL', tags: ['warm','family'], lat: 28.55, lon: -81.31, blurb: 'Theme parks and family trips.' },
-  TPA: { city: 'Tampa, FL', tags: ['warm','beach','family'], lat: 27.98, lon: -82.53, blurb: 'Gulf beaches and a relaxed city.' },
-  JAX: { city: 'Jacksonville, FL', tags: ['warm','beach'], lat: 30.49, lon: -81.69, blurb: 'Wide Atlantic beaches, low-key pace.' },
-  CUN: { city: 'Cancún, Mexico', tags: ['warm','beach','tropical','party'], lat: 21.04, lon: -86.87, blurb: 'Turquoise water and resort beaches.' },
-  PUJ: { city: 'Punta Cana, DR', tags: ['warm','beach','tropical'], lat: 18.57, lon: -68.36, blurb: 'All-inclusive beach resorts.' },
-  SJU: { city: 'San Juan, PR', tags: ['warm','beach','island','food'], lat: 18.44, lon: -66.00, blurb: 'Caribbean beaches plus old-town food — no passport needed.' },
-  STT: { city: 'St. Thomas, USVI', tags: ['warm','beach','island','tropical'], lat: 18.34, lon: -64.97, blurb: 'Island beaches and snorkeling.' },
-  HNL: { city: 'Honolulu, HI', tags: ['warm','beach','island','tropical'], lat: 21.32, lon: -157.92, blurb: 'Waikiki and classic Hawaii.' },
-  OGG: { city: 'Maui, HI', tags: ['warm','beach','island','romantic'], lat: 20.90, lon: -156.43, blurb: 'Resort beaches and the road to Hana.' },
-  KOA: { city: 'Kona, HI', tags: ['warm','beach','island','adventure'], lat: 19.74, lon: -156.05, blurb: 'Volcanoes, coffee farms and black-sand beaches.' },
-  LIH: { city: 'Kauai, HI', tags: ['warm','beach','island','adventure'], lat: 21.98, lon: -159.34, blurb: 'The garden island — hikes and dramatic coasts.' },
-  SAN: { city: 'San Diego, CA', tags: ['warm','beach','family'], lat: 32.73, lon: -117.19, blurb: '70 degrees, beaches and the zoo.' },
-  LAX: { city: 'Los Angeles, CA', tags: ['warm','beach','food'], lat: 33.94, lon: -118.41, blurb: 'Beaches, food scene and city energy.' },
-  PSP: { city: 'Palm Springs, CA', tags: ['warm','desert','romantic'], lat: 33.83, lon: -116.51, blurb: 'Desert pools and mountain views.' },
-  PHX: { city: 'Phoenix, AZ', tags: ['warm','desert'], lat: 33.44, lon: -112.07, blurb: 'Desert sun, hiking and golf.' },
-  TUS: { city: 'Tucson, AZ', tags: ['warm','desert'], lat: 32.12, lon: -110.94, blurb: 'Saguaros and Sonoran food.' },
-  LAS: { city: 'Las Vegas, NV', tags: ['warm','desert','party'], lat: 36.08, lon: -115.15, blurb: 'The Strip — shows, food and nightlife.' },
-  MSY: { city: 'New Orleans, LA', tags: ['warm','food','party','music'], lat: 29.99, lon: -90.26, blurb: 'Jazz, Creole food and the French Quarter.' },
-  AUS: { city: 'Austin, TX', tags: ['warm','food','music'], lat: 30.19, lon: -97.67, blurb: 'Live music and barbecue.' },
-  SAV: { city: 'Savannah, GA', tags: ['warm','romantic','food'], lat: 32.13, lon: -81.20, blurb: 'Oak-lined squares and slow Southern charm.' },
-  CHS: { city: 'Charleston, SC', tags: ['warm','romantic','beach','food'], lat: 32.90, lon: -80.04, blurb: 'Historic streets, beaches and top-tier food.' },
-  BNA: { city: 'Nashville, TN', tags: ['music','food','party'], lat: 36.12, lon: -86.67, blurb: 'Honky-tonks and hot chicken.' },
-  DEN: { city: 'Denver, CO', tags: ['cold','ski','mountains','adventure'], lat: 39.86, lon: -104.67, blurb: 'Gateway to the Rockies and ski country.' },
-  SLC: { city: 'Salt Lake City, UT', tags: ['cold','ski','mountains'], lat: 40.79, lon: -111.98, blurb: 'Park City and Alta snow, 40 minutes away.' },
-  ANC: { city: 'Anchorage, AK', tags: ['cold','adventure','mountains'], lat: 61.17, lon: -149.98, blurb: 'Glaciers, wildlife and northern lights.' },
-  PWM: { city: 'Portland, ME', tags: ['cold','food'], lat: 43.65, lon: -70.29, blurb: 'Lobster, lighthouses and a rugged coast.' },
-  PDX: { city: 'Portland, OR', tags: ['food','mountains','adventure'], lat: 45.59, lon: -122.60, blurb: 'Food carts, coffee and the Columbia Gorge.' },
-  SEA: { city: 'Seattle, WA', tags: ['mountains','food'], lat: 47.45, lon: -122.31, blurb: 'Puget Sound, markets and mountain day trips.' },
-  SFO: { city: 'San Francisco, CA', tags: ['food'], lat: 37.62, lon: -122.38, blurb: 'Fog, hills and a legendary food scene.' },
+  MIA: { city: 'Miami, FL', tags: ['warm','beach','party','food'], lat: 25.79, lon: -80.29, blurb: 'Beaches, nightlife and year-round warmth.', activities: ['beaches','nightlife','boating','art','food tours'] },
+  FLL: { city: 'Fort Lauderdale, FL', tags: ['warm','beach'], lat: 26.07, lon: -80.15, blurb: 'Quieter beaches, easy Florida sun.', activities: ['beaches','boating','fishing','kayaking'] },
+  MCO: { city: 'Orlando, FL', tags: ['warm','family'], lat: 28.55, lon: -81.31, blurb: 'Theme parks and family trips.', activities: ['theme parks','zoos','aquariums','shopping'] },
+  TPA: { city: 'Tampa, FL', tags: ['warm','beach','family'], lat: 27.98, lon: -82.53, blurb: 'Gulf beaches and a relaxed city.', activities: ['beaches','aquariums','fishing','boating'] },
+  JAX: { city: 'Jacksonville, FL', tags: ['warm','beach'], lat: 30.49, lon: -81.69, blurb: 'Wide Atlantic beaches, low-key pace.', activities: ['beaches','surfing','fishing','golfing'] },
+  CUN: { city: 'Cancún, Mexico', tags: ['warm','beach','tropical','party'], lat: 21.04, lon: -86.87, blurb: 'Turquoise water and resort beaches.', activities: ['snorkeling','diving','beaches','ruins','nightlife'] },
+  PUJ: { city: 'Punta Cana, DR', tags: ['warm','beach','tropical'], lat: 18.57, lon: -68.36, blurb: 'All-inclusive beach resorts.', activities: ['beaches','snorkeling','golfing','spas','boating'] },
+  SJU: { city: 'San Juan, PR', tags: ['warm','beach','island','food'], lat: 18.44, lon: -66.00, blurb: 'Caribbean beaches plus old-town food — no passport needed.', activities: ['beaches','history','food tours','kayaking','nightlife'] },
+  STT: { city: 'St. Thomas, USVI', tags: ['warm','beach','island','tropical'], lat: 18.34, lon: -64.97, blurb: 'Island beaches and snorkeling.', activities: ['snorkeling','beaches','boating','diving','shopping'] },
+  HNL: { city: 'Honolulu, HI', tags: ['warm','beach','island','tropical'], lat: 21.32, lon: -157.92, blurb: 'Waikiki and classic Hawaii.', activities: ['surfing','beaches','snorkeling','history','hiking'] },
+  OGG: { city: 'Maui, HI', tags: ['warm','beach','island','romantic'], lat: 20.90, lon: -156.43, blurb: 'Resort beaches and the road to Hana.', activities: ['beaches','snorkeling','whale watching','hiking','spas'] },
+  KOA: { city: 'Kona, HI', tags: ['warm','beach','island','adventure'], lat: 19.74, lon: -156.05, blurb: 'Volcanoes, coffee farms and black-sand beaches.', activities: ['volcanoes','coffee','snorkeling','diving','beaches'] },
+  LIH: { city: 'Kauai, HI', tags: ['warm','beach','island','adventure'], lat: 21.98, lon: -159.34, blurb: 'The garden island — hikes and dramatic coasts.', activities: ['hiking','beaches','kayaking','waterfalls','snorkeling'] },
+  SAN: { city: 'San Diego, CA', tags: ['warm','beach','family'], lat: 32.73, lon: -117.19, blurb: '70 degrees, beaches and the zoo.', activities: ['zoos','beaches','surfing','aquariums','kayaking'] },
+  LAX: { city: 'Los Angeles, CA', tags: ['warm','beach','food'], lat: 33.94, lon: -118.41, blurb: 'Beaches, food scene and city energy.', activities: ['beaches','museums','shows','shopping','food tours'] },
+  PSP: { city: 'Palm Springs, CA', tags: ['warm','desert','romantic'], lat: 33.83, lon: -116.51, blurb: 'Desert pools and mountain views.', activities: ['spas','golfing','hiking','art','cycling'] },
+  PHX: { city: 'Phoenix, AZ', tags: ['warm','desert'], lat: 33.44, lon: -112.07, blurb: 'Desert sun, hiking and golf.', activities: ['hiking','golfing','museums','spas'] },
+  TUS: { city: 'Tucson, AZ', tags: ['warm','desert'], lat: 32.12, lon: -110.94, blurb: 'Saguaros and Sonoran food.', activities: ['hiking','food tours','history','cycling'] },
+  LAS: { city: 'Las Vegas, NV', tags: ['warm','desert','party'], lat: 36.08, lon: -115.15, blurb: 'The Strip — shows, food and nightlife.', activities: ['shows','casinos','nightlife','food tours','hiking'] },
+  MSY: { city: 'New Orleans, LA', tags: ['warm','food','party','music'], lat: 29.99, lon: -90.26, blurb: 'Jazz, Creole food and the French Quarter.', activities: ['live music','food tours','history','nightlife','museums'] },
+  AUS: { city: 'Austin, TX', tags: ['warm','food','music'], lat: 30.19, lon: -97.67, blurb: 'Live music and barbecue.', activities: ['live music','food tours','kayaking','nightlife','swimming'] },
+  SAV: { city: 'Savannah, GA', tags: ['warm','romantic','food'], lat: 32.13, lon: -81.20, blurb: 'Oak-lined squares and slow Southern charm.', activities: ['history','food tours','art','boating'] },
+  CHS: { city: 'Charleston, SC', tags: ['warm','romantic','beach','food'], lat: 32.90, lon: -80.04, blurb: 'Historic streets, beaches and top-tier food.', activities: ['history','food tours','beaches','boating','art'] },
+  BNA: { city: 'Nashville, TN', tags: ['music','food','party'], lat: 36.12, lon: -86.67, blurb: 'Honky-tonks and hot chicken.', activities: ['live music','nightlife','food tours','museums'] },
+  DEN: { city: 'Denver, CO', tags: ['cold','ski','mountains','adventure'], lat: 39.86, lon: -104.67, blurb: 'Gateway to the Rockies and ski country.', activities: ['skiing','hiking','breweries','camping','cycling'] },
+  SLC: { city: 'Salt Lake City, UT', tags: ['cold','ski','mountains'], lat: 40.79, lon: -111.98, blurb: 'Park City and Alta snow, 40 minutes away.', activities: ['skiing','hiking','history','camping'] },
+  ANC: { city: 'Anchorage, AK', tags: ['cold','adventure','mountains'], lat: 61.17, lon: -149.98, blurb: 'Glaciers, wildlife and northern lights.', activities: ['northern lights','hiking','fishing','whale watching','camping'] },
+  PWM: { city: 'Portland, ME', tags: ['cold','food'], lat: 43.65, lon: -70.29, blurb: 'Lobster, lighthouses and a rugged coast.', activities: ['food tours','boating','hiking','history'] },
+  PDX: { city: 'Portland, OR', tags: ['food','mountains','adventure'], lat: 45.59, lon: -122.60, blurb: 'Food carts, coffee and the Columbia Gorge.', activities: ['food tours','coffee','hiking','waterfalls','cycling'] },
+  SEA: { city: 'Seattle, WA', tags: ['mountains','food'], lat: 47.45, lon: -122.31, blurb: 'Puget Sound, markets and mountain day trips.', activities: ['coffee','food tours','boating','museums','hiking'] },
+  SFO: { city: 'San Francisco, CA', tags: ['food'], lat: 37.62, lon: -122.38, blurb: 'Fog, hills and a legendary food scene.', activities: ['food tours','museums','cycling','boating','art'] },
 };
 const DESCRIPTOR_WORDS = {
   warm: ['warm'], hot: ['warm'], sunny: ['warm'], tropical: ['tropical','warm'],
@@ -300,18 +317,46 @@ const DESCRIPTOR_WORDS = {
   family: ['family'], kids: ['family'], food: ['food'], foodie: ['food'], music: ['music'],
   adventure: ['adventure'], hiking: ['adventure','mountains'],
 };
+const ACTIVITY_WORDS = {
+  snorkel: 'snorkeling', snorkeling: 'snorkeling', scuba: 'diving', diving: 'diving',
+  surf: 'surfing', surfing: 'surfing', ski: 'skiing', skiing: 'skiing', snowboard: 'skiing',
+  hike: 'hiking', hiking: 'hiking', trek: 'hiking', museum: 'museums', museums: 'museums',
+  history: 'history', historic: 'history', ruins: 'ruins', golf: 'golfing', golfing: 'golfing',
+  fish: 'fishing', fishing: 'fishing', whale: 'whale watching', volcano: 'volcanoes',
+  'theme park': 'theme parks', 'theme parks': 'theme parks', zoo: 'zoos', aquarium: 'aquariums',
+  kayak: 'kayaking', kayaking: 'kayaking', sail: 'boating', sailing: 'boating', boat: 'boating',
+  bike: 'cycling', cycling: 'cycling', camping: 'camping', camp: 'camping',
+  'northern lights': 'northern lights', aurora: 'northern lights', spa: 'spas', spas: 'spas',
+  casino: 'casinos', casinos: 'casinos', brewery: 'breweries', breweries: 'breweries',
+  beer: 'breweries', wine: 'food tours', coffee: 'coffee', jazz: 'live music',
+  'live music': 'live music', concert: 'live music', concerts: 'live music',
+  shopping: 'shopping', shop: 'shopping', art: 'art', gallery: 'art', theater: 'shows',
+  theatre: 'shows', shows: 'shows', show: 'shows', waterfall: 'waterfalls', waterfalls: 'waterfalls',
+  swim: 'swimming', swimming: 'swimming', beach: 'beaches', beaches: 'beaches',
+  nightlife: 'nightlife', 'food tour': 'food tours', 'food tours': 'food tours',
+};
+function findActivities(raw) {
+  const t = ' ' + raw.toLowerCase() + ' ';
+  const acts = new Set();
+  for (const [word, act] of Object.entries(ACTIVITY_WORDS))
+    if (t.includes(' ' + word) || t.includes(word + ' ') || t.includes(' ' + word + ' ')) acts.add(act);
+  return [...acts];
+}
 function findDestinations(raw) {
   const t = ' ' + raw.toLowerCase() + ' ';
   const tags = new Set();
   for (const [word, ts] of Object.entries(DESCRIPTOR_WORDS))
     if (new RegExp(`\\b${word}\\b`).test(t)) ts.forEach(x => tags.add(x));
-  if (!tags.size) return { tags: [], matches: [] };
+  const acts = findActivities(raw);
+  if (!tags.size && !acts.length) return { tags: [], acts: [], matches: [] };
   const matches = Object.entries(DEST_DB)
-    .map(([code, d]) => ({ code, ...d, hits: d.tags.filter(x => tags.has(x)).length }))
+    .map(([code, d]) => ({ code, ...d,
+      hits: d.tags.filter(x => tags.has(x)).length + 2 * d.activities.filter(a => acts.includes(a)).length,
+      actHits: d.activities.filter(a => acts.includes(a)) }))
     .filter(d => d.hits > 0)
     .sort((a, b) => b.hits - a.hits)
     .slice(0, 6);
-  return { tags: [...tags], matches };
+  return { tags: [...tags], acts, matches };
 }
 function tripDates(trip) {
   if (trip.depart) return { dep: trip.depart, ret: trip.ret };
@@ -322,7 +367,7 @@ function renderDestCards(found, trip) {
   const { dep, ret } = tripDates(trip);
   const ymd = d => iso(d);
   const sk = d => ymd(d).slice(2).replace(/-/g, '');
-  let html = `<p style="margin-top:10px">🌴 <b>Destinations matching “${found.tags.join(', ')}”</b> — live weather loads from Open-Meteo, and every booking button opens live fares on airline and third-party sites:</p>`;
+  let html = `<p style="margin-top:10px">🌴 <b>Destinations matching “${[...found.tags, ...(found.acts || [])].join(', ')}”</b> — live weather loads from Open-Meteo, and every booking button opens live fares on airline and third-party sites:</p>`;
   html += found.matches.map(d => {
     const g = `https://www.google.com/travel/flights?q=${encodeURIComponent(`Flights from ${trip.origin} to ${d.code} on ${ymd(dep)}` + (ret ? ` returning ${ymd(ret)}` : ''))}`;
     const united = `https://www.united.com/en/us/fsr/choose-flights?f=${trip.origin}&t=${d.code}&d=${ymd(dep)}${ret ? `&r=${ymd(ret)}` : ''}&px=${trip.pax}&tqp=R`;
@@ -331,6 +376,7 @@ function renderDestCards(found, trip) {
     return `<div class="jobcard" style="border:1px solid var(--line); border-radius:12px; padding:12px; margin:10px 0">
       <h3 style="margin:0 0 4px">${d.city} (${d.code})</h3>
       <div class="small">${d.blurb}</div>
+      <div class="small">🎯 Great for: ${d.activities.join(', ')}</div>
       <div class="small" id="wx-${d.code}">🌡️ Loading live weather…</div>
       <div class="small" id="px-${d.code}">💲 Checking the price setup…</div>
       <div class="small">${trip.origin} → ${d.code} · ${ymd(dep)}${ret ? ' → ' + ymd(ret) : ''} · ${trip.pax} passenger(s)</div>
@@ -568,6 +614,65 @@ function outlookHtml(trip, price, p, reason, method) {
     <p class="small">${method}. A forecast, not a guarantee — if the fare already fits your budget, booking beats gambling.</p>`;
 }
 
+// ----- chat (plugin-style natural language) -----
+function chatBubble(who, html) {
+  const log = document.getElementById('chatLog');
+  const div = document.createElement('div');
+  div.style.cssText = who === 'user'
+    ? 'background:#2f6fed; color:#fff; border-radius:14px; padding:9px 13px; margin:6px 0 6px auto; max-width:85%; width:fit-content'
+    : 'background:var(--card2); border-radius:14px; padding:9px 13px; margin:6px auto 6px 0; max-width:92%';
+  div.innerHTML = html;
+  log.appendChild(div);
+  log.scrollTop = log.scrollHeight;
+  return div;
+}
+function chatSay(text) { document.getElementById('chatInput').value = text; sendChat(); }
+function sendChat() {
+  const input = document.getElementById('chatInput');
+  const raw = input.value.trim();
+  if (!raw) return;
+  input.value = '';
+  chatBubble('user', raw.replace(/</g, '&lt;'));
+  const low = raw.toLowerCase();
+  const trackMatch = raw.toUpperCase().match(/\b([A-Z]{2})\s?(\d{3,4})\b/);
+  if (low.includes('track') && trackMatch) {
+    document.getElementById('flightNo').value = trackMatch[1] + trackMatch[2];
+    trackFlight();
+    chatBubble('agent', `Tracking <b>${trackMatch[1]}${trackMatch[2]}</b> — the live tracker below has its OpenSky, FlightAware and FlightRadar24 links, and the pop-out widget keeps it in its own window.`);
+    return;
+  }
+  const trip = parseRequest(raw);
+  if (trip.destination) {
+    CURRENT = trip;
+    const fmt = d => d ? d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : 'flexible dates';
+    const bubble = chatBubble('agent',
+      `✈️ <b>${trip.origin} → ${trip.destination}</b> · ${fmt(trip.depart)}${trip.ret ? ' → ' + fmt(trip.ret) : ''} · ${trip.pax} passenger(s), ${trip.cabin}<br>` +
+      `<span id="chatpx-${trip.destination}">💲 ${kiwiKey() ? 'Fetching the live fare…' : 'Add a Kiwi key in the prices section and I\'ll show the fare right here.'}</span><br>` +
+      `<button style="padding:5px 12px; font-size:13px; margin-top:6px" onclick="window.open('${bookingUrl({ ...trip, depart: trip.depart || nextWeekend()[0], ret: trip.ret || (trip.depart ? null : nextWeekend()[1]) })}', '_blank')">Open the booking page</button> ` +
+      `<button class="ghost" style="padding:5px 12px; font-size:13px" onclick="priceOutlook()">🔮 Will the price drop?</button>`);
+    if (kiwiKey() && trip.depart) {
+      kiwiSearch(trip.origin, trip.destination, trip.depart, trip.depart, trip.ret, trip.ret, 1)
+        .then(data => { const el = bubble.querySelector(`#chatpx-${trip.destination}`);
+          if (el) el.textContent = data.length ? `💲 From $${Math.round(data[0].price)} · live via Kiwi.com` : '💲 No direct fares found for those dates.'; })
+        .catch(() => {});
+    }
+    CAL_ROUTE = { from: trip.origin, to: trip.destination }; renderCalendar();
+    return;
+  }
+  const found = findDestinations(raw);
+  if (found.matches.length) {
+    const want = [...(found.acts || []), ...found.tags].join(', ');
+    const bubble = chatBubble('agent', `Love it — for <b>${want}</b>, these are the strongest matches. Live weather, prices and booking links are on each card:`);
+    const holder = document.createElement('div');
+    holder.innerHTML = renderDestCards(found, trip);
+    bubble.appendChild(holder);
+    loadDestWeather();
+    loadDestPrices({ ...trip, origin: trip.origin });
+    return;
+  }
+  chatBubble('agent', `I can work with activities (“snorkeling”, “skiing and breweries”, “museums and history”), vibes (“somewhere warm”, “a romantic island”), places (“to Miami in March”), and flight numbers (“track UA1234”). Try one of the suggestion chips above.`);
+}
+
 // ----- live flight tracker (OpenSky + friends) -----
 const ICAO_PREFIX = { UA: ['UAL', 'United'], AA: ['AAL', 'American'], DL: ['DAL', 'Delta'],
   WN: ['SWA', 'Southwest'], B6: ['JBU', 'JetBlue'], AS: ['ASA', 'Alaska'], F9: ['FFT', 'Frontier'],
@@ -609,5 +714,6 @@ document.getElementById('anthKey').value = anthKey();
 renderCalendar();
 const trackParam = new URLSearchParams(location.search).get('track');
 if (trackParam) { document.getElementById('flightNo').value = trackParam; trackFlight(); }
+chatBubble('agent', '👋 Tell me what you want to <b>do</b> — snorkeling, skiing, museums, surfing — or where and when. I\'ll match real destinations and pull live weather, prices and booking links.');
 </script>
 </body></html>
