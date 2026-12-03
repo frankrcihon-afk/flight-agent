@@ -45,6 +45,31 @@
   </section>
 
   <section style="grid-column:1/-1">
+    <h2>📅 Calendar — pick your dates</h2>
+    <p class="hint">Tap a departure day, then a return day. With a destination chosen above and a Kiwi key saved, tap “Load prices” to paint the cheapest one-way fare onto each day.</p>
+    <div class="row">
+      <button class="ghost" onclick="calShift(-1)">← Earlier</button>
+      <button class="ghost" onclick="calShift(1)">Later →</button>
+      <button onclick="loadCalPrices()">Load prices for <span id="calRouteLabel">this route</span></button>
+    </div>
+    <div id="calOut" style="margin-top:10px"></div>
+    <div class="out" id="calTrip"></div>
+  </section>
+
+  <section>
+    <h2>💲 Live prices & AI price-drop outlook</h2>
+    <p class="small">Live fares come from Kiwi.com's data API. Get a free API key at tequila.kiwi.com and paste it here — it stays in your browser. Without a key, prices stay one tap away on the booking sites.</p>
+    <input id="kiwiKey" type="password" placeholder="Kiwi (Tequila) API key — free">
+    <p class="small" style="margin:8px 0 4px">Optional: your Anthropic API key powers the AI price-drop prediction (also stays in your browser). Without it, a transparent rules-based estimate is used.</p>
+    <input id="anthKey" type="password" placeholder="Anthropic API key (optional)">
+    <div class="row" style="margin-top:8px">
+      <button onclick="saveKeys()">Save keys</button>
+      <button class="ghost" onclick="priceOutlook()">🔮 Will my flight's price drop?</button>
+    </div>
+    <div class="out" id="outlookOut"></div>
+  </section>
+
+  <section style="grid-column:1/-1">
     <h2>🌟 Recommended routes for you</h2>
     <p class="hint">Popular routes from your home airport (Newark · EWR), set for the next long weekend. Live fares are on the booking page — no prices are invented here.</p>
     <div class="routegrid" id="routeGrid"></div>
@@ -54,6 +79,17 @@
     <h2>Price watchlist</h2>
     <p class="hint">Trips you're watching with the best price you've seen. Check a watch to jump to live fares; if they've dropped, book before they climb back.</p>
     <div class="out" id="watchOut"></div>
+  </section>
+
+  <section style="grid-column:1/-1">
+    <h2>✈️ Live flight tracker — by flight number</h2>
+    <p class="hint">Enter a flight number (e.g. UA 1234) to open its live position and flight details on OpenSky's live map, FlightAware and FlightRadar24 — altitude, speed, heading and route, updated in real time. Pop it out into its own window to keep it beside your work.</p>
+    <div class="row">
+      <input id="flightNo" placeholder="Flight number, e.g. UA1234" style="max-width:260px">
+      <button onclick="trackFlight()">Track it live</button>
+      <button class="ghost" onclick="popOutTracker()">Pop out widget ↗</button>
+    </div>
+    <div class="out" id="trackOut"></div>
   </section>
 
   <section>
@@ -187,10 +223,20 @@ function understand() {
         <input id="watchPrice" type="number" placeholder="Best price you saw ($)">
         <button class="ghost" onclick="addWatch()">＋ Watch this trip's price</button>
       </div>`;
+  } else if (!trip.destination) {
+    const found = findDestinations(document.getElementById('request').value);
+    if (found.matches.length) {
+      html += renderDestCards(found, trip);
+    } else {
+      html += '<p class="small">Add a destination and a date and I\'ll build the booking link — or describe the trip ("somewhere warm", "a ski town", "a beach island") and I\'ll suggest real places. I won\'t guess a specific city you didn\'t describe.</p>';
+    }
   } else {
-    html += '<p class="small">Add a destination and a date and I\'ll build the booking link — I won\'t guess either.</p>';
+    html += '<p class="small">Add a date and I\'ll build the booking link — I won\'t guess one.</p>';
   }
   out.innerHTML = html;
+  loadDestWeather();
+  loadDestPrices(trip);
+  if (trip.destination) { CAL_ROUTE = { from: trip.origin, to: trip.destination }; renderCalendar(); }
 }
 function addWatch() {
   const price = parseFloat(document.getElementById('watchPrice').value);
@@ -207,6 +253,112 @@ function renderWatches() {
      <td><a href="${w.url}" target="_blank">Check live fares</a></td>
      <td><a href="#" onclick="WATCHES.splice(${i},1); sset('watches', WATCHES); renderWatches(); return false">remove</a></td></tr>`
   ).join('') + '</table>';
+}
+
+// ---------- describe-a-destination ("somewhere warm") ----------
+// Destination knowledge base: tags + coordinates (for live weather).
+const DEST_DB = {
+  MIA: { city: 'Miami, FL', tags: ['warm','beach','party','food'], lat: 25.79, lon: -80.29, blurb: 'Beaches, nightlife and year-round warmth.' },
+  FLL: { city: 'Fort Lauderdale, FL', tags: ['warm','beach'], lat: 26.07, lon: -80.15, blurb: 'Quieter beaches, easy Florida sun.' },
+  MCO: { city: 'Orlando, FL', tags: ['warm','family'], lat: 28.55, lon: -81.31, blurb: 'Theme parks and family trips.' },
+  TPA: { city: 'Tampa, FL', tags: ['warm','beach','family'], lat: 27.98, lon: -82.53, blurb: 'Gulf beaches and a relaxed city.' },
+  JAX: { city: 'Jacksonville, FL', tags: ['warm','beach'], lat: 30.49, lon: -81.69, blurb: 'Wide Atlantic beaches, low-key pace.' },
+  CUN: { city: 'Cancún, Mexico', tags: ['warm','beach','tropical','party'], lat: 21.04, lon: -86.87, blurb: 'Turquoise water and resort beaches.' },
+  PUJ: { city: 'Punta Cana, DR', tags: ['warm','beach','tropical'], lat: 18.57, lon: -68.36, blurb: 'All-inclusive beach resorts.' },
+  SJU: { city: 'San Juan, PR', tags: ['warm','beach','island','food'], lat: 18.44, lon: -66.00, blurb: 'Caribbean beaches plus old-town food — no passport needed.' },
+  STT: { city: 'St. Thomas, USVI', tags: ['warm','beach','island','tropical'], lat: 18.34, lon: -64.97, blurb: 'Island beaches and snorkeling.' },
+  HNL: { city: 'Honolulu, HI', tags: ['warm','beach','island','tropical'], lat: 21.32, lon: -157.92, blurb: 'Waikiki and classic Hawaii.' },
+  OGG: { city: 'Maui, HI', tags: ['warm','beach','island','romantic'], lat: 20.90, lon: -156.43, blurb: 'Resort beaches and the road to Hana.' },
+  KOA: { city: 'Kona, HI', tags: ['warm','beach','island','adventure'], lat: 19.74, lon: -156.05, blurb: 'Volcanoes, coffee farms and black-sand beaches.' },
+  LIH: { city: 'Kauai, HI', tags: ['warm','beach','island','adventure'], lat: 21.98, lon: -159.34, blurb: 'The garden island — hikes and dramatic coasts.' },
+  SAN: { city: 'San Diego, CA', tags: ['warm','beach','family'], lat: 32.73, lon: -117.19, blurb: '70 degrees, beaches and the zoo.' },
+  LAX: { city: 'Los Angeles, CA', tags: ['warm','beach','food'], lat: 33.94, lon: -118.41, blurb: 'Beaches, food scene and city energy.' },
+  PSP: { city: 'Palm Springs, CA', tags: ['warm','desert','romantic'], lat: 33.83, lon: -116.51, blurb: 'Desert pools and mountain views.' },
+  PHX: { city: 'Phoenix, AZ', tags: ['warm','desert'], lat: 33.44, lon: -112.07, blurb: 'Desert sun, hiking and golf.' },
+  TUS: { city: 'Tucson, AZ', tags: ['warm','desert'], lat: 32.12, lon: -110.94, blurb: 'Saguaros and Sonoran food.' },
+  LAS: { city: 'Las Vegas, NV', tags: ['warm','desert','party'], lat: 36.08, lon: -115.15, blurb: 'The Strip — shows, food and nightlife.' },
+  MSY: { city: 'New Orleans, LA', tags: ['warm','food','party','music'], lat: 29.99, lon: -90.26, blurb: 'Jazz, Creole food and the French Quarter.' },
+  AUS: { city: 'Austin, TX', tags: ['warm','food','music'], lat: 30.19, lon: -97.67, blurb: 'Live music and barbecue.' },
+  SAV: { city: 'Savannah, GA', tags: ['warm','romantic','food'], lat: 32.13, lon: -81.20, blurb: 'Oak-lined squares and slow Southern charm.' },
+  CHS: { city: 'Charleston, SC', tags: ['warm','romantic','beach','food'], lat: 32.90, lon: -80.04, blurb: 'Historic streets, beaches and top-tier food.' },
+  BNA: { city: 'Nashville, TN', tags: ['music','food','party'], lat: 36.12, lon: -86.67, blurb: 'Honky-tonks and hot chicken.' },
+  DEN: { city: 'Denver, CO', tags: ['cold','ski','mountains','adventure'], lat: 39.86, lon: -104.67, blurb: 'Gateway to the Rockies and ski country.' },
+  SLC: { city: 'Salt Lake City, UT', tags: ['cold','ski','mountains'], lat: 40.79, lon: -111.98, blurb: 'Park City and Alta snow, 40 minutes away.' },
+  ANC: { city: 'Anchorage, AK', tags: ['cold','adventure','mountains'], lat: 61.17, lon: -149.98, blurb: 'Glaciers, wildlife and northern lights.' },
+  PWM: { city: 'Portland, ME', tags: ['cold','food'], lat: 43.65, lon: -70.29, blurb: 'Lobster, lighthouses and a rugged coast.' },
+  PDX: { city: 'Portland, OR', tags: ['food','mountains','adventure'], lat: 45.59, lon: -122.60, blurb: 'Food carts, coffee and the Columbia Gorge.' },
+  SEA: { city: 'Seattle, WA', tags: ['mountains','food'], lat: 47.45, lon: -122.31, blurb: 'Puget Sound, markets and mountain day trips.' },
+  SFO: { city: 'San Francisco, CA', tags: ['food'], lat: 37.62, lon: -122.38, blurb: 'Fog, hills and a legendary food scene.' },
+};
+const DESCRIPTOR_WORDS = {
+  warm: ['warm'], hot: ['warm'], sunny: ['warm'], tropical: ['tropical','warm'],
+  beach: ['beach'], beaches: ['beach'], ocean: ['beach'], coast: ['beach'], coastal: ['beach'],
+  island: ['island'], islands: ['island'], ski: ['ski','cold'], skiing: ['ski','cold'],
+  snow: ['cold','ski'], snowy: ['cold','ski'], cold: ['cold'], winter: ['cold'],
+  mountain: ['mountains'], mountains: ['mountains'], desert: ['desert'],
+  party: ['party'], nightlife: ['party'], romantic: ['romantic'], honeymoon: ['romantic'],
+  family: ['family'], kids: ['family'], food: ['food'], foodie: ['food'], music: ['music'],
+  adventure: ['adventure'], hiking: ['adventure','mountains'],
+};
+function findDestinations(raw) {
+  const t = ' ' + raw.toLowerCase() + ' ';
+  const tags = new Set();
+  for (const [word, ts] of Object.entries(DESCRIPTOR_WORDS))
+    if (new RegExp(`\\b${word}\\b`).test(t)) ts.forEach(x => tags.add(x));
+  if (!tags.size) return { tags: [], matches: [] };
+  const matches = Object.entries(DEST_DB)
+    .map(([code, d]) => ({ code, ...d, hits: d.tags.filter(x => tags.has(x)).length }))
+    .filter(d => d.hits > 0)
+    .sort((a, b) => b.hits - a.hits)
+    .slice(0, 6);
+  return { tags: [...tags], matches };
+}
+function tripDates(trip) {
+  if (trip.depart) return { dep: trip.depart, ret: trip.ret };
+  const [dep, ret] = nextWeekend();
+  return { dep, ret };
+}
+function renderDestCards(found, trip) {
+  const { dep, ret } = tripDates(trip);
+  const ymd = d => iso(d);
+  const sk = d => ymd(d).slice(2).replace(/-/g, '');
+  let html = `<p style="margin-top:10px">🌴 <b>Destinations matching “${found.tags.join(', ')}”</b> — live weather loads from Open-Meteo, and every booking button opens live fares on airline and third-party sites:</p>`;
+  html += found.matches.map(d => {
+    const g = `https://www.google.com/travel/flights?q=${encodeURIComponent(`Flights from ${trip.origin} to ${d.code} on ${ymd(dep)}` + (ret ? ` returning ${ymd(ret)}` : ''))}`;
+    const united = `https://www.united.com/en/us/fsr/choose-flights?f=${trip.origin}&t=${d.code}&d=${ymd(dep)}${ret ? `&r=${ymd(ret)}` : ''}&px=${trip.pax}&tqp=R`;
+    const kayak = `https://www.kayak.com/flights/${trip.origin}-${d.code}/${ymd(dep)}${ret ? '/' + ymd(ret) : ''}`;
+    const sky = `https://www.skyscanner.com/transport/flights/${trip.origin.toLowerCase()}/${d.code.toLowerCase()}/${sk(dep)}/${ret ? sk(ret) + '/' : ''}`;
+    return `<div class="jobcard" style="border:1px solid var(--line); border-radius:12px; padding:12px; margin:10px 0">
+      <h3 style="margin:0 0 4px">${d.city} (${d.code})</h3>
+      <div class="small">${d.blurb}</div>
+      <div class="small" id="wx-${d.code}">🌡️ Loading live weather…</div>
+      <div class="small" id="px-${d.code}">💲 Checking the price setup…</div>
+      <div class="small">${trip.origin} → ${d.code} · ${ymd(dep)}${ret ? ' → ' + ymd(ret) : ''} · ${trip.pax} passenger(s)</div>
+      <div style="margin-top:6px">
+        <button style="padding:5px 12px; font-size:13px" onclick="window.open('${g}', '_blank')">Google Flights</button>
+        <button class="ghost" style="padding:5px 12px; font-size:13px" onclick="window.open('${united}', '_blank')">United</button>
+        <button class="ghost" style="padding:5px 12px; font-size:13px" onclick="window.open('${kayak}', '_blank')">Kayak</button>
+        <button class="ghost" style="padding:5px 12px; font-size:13px" onclick="window.open('${sky}', '_blank')">Skyscanner</button>
+      </div>
+    </div>`;
+  }).join('');
+  html += '<p class="small">Prices are live on those sites — this page never invents a fare. The Python version can check real prices itself with a Duffel token (price watch).</p>';
+  return html;
+}
+const WX_CODES = { 0: 'clear skies', 1: 'mostly clear', 2: 'partly cloudy', 3: 'overcast', 45: 'foggy', 48: 'foggy', 51: 'light drizzle', 53: 'drizzle', 55: 'drizzle', 61: 'light rain', 63: 'rain', 65: 'heavy rain', 71: 'light snow', 73: 'snow', 75: 'heavy snow', 80: 'showers', 81: 'showers', 82: 'heavy showers', 95: 'thunderstorms' };
+async function loadDestWeather() {
+  for (const el of document.querySelectorAll('[id^="wx-"]')) {
+    const d = DEST_DB[el.id.slice(3)];
+    if (!d) continue;
+    try {
+      const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${d.lat}&longitude=${d.lon}&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min&temperature_unit=fahrenheit&forecast_days=3&timezone=auto`);
+      const j = await r.json();
+      const now = Math.round(j.current.temperature_2m);
+      const hi = Math.round(j.daily.temperature_2m_max[0]);
+      const lo = Math.round(j.daily.temperature_2m_min[0]);
+      el.textContent = `🌡️ Right now: ${now}°F and ${WX_CODES[j.current.weather_code] || '—'} · today ${lo}–${hi}°F (live, Open-Meteo)`;
+    } catch (e) { el.textContent = '🌡️ Live weather unavailable right now.'; }
+  }
 }
 
 // ---------- recommended routes ----------
@@ -233,12 +385,229 @@ function renderRoutes() {
     return `<div class="route"><h3>${HOME} → ${code} · ${city}</h3>
       <div class="small">${why}</div>
       <div class="small">${iso(fri)} → ${iso(sun)} (next long weekend)</div>
+      <div class="small" id="rp-${code}">💲 Add a Kiwi key below for live prices here.</div>
       <button style="margin-top:8px; padding:6px 12px; font-size:13px" onclick="window.open('${url}', '_blank')">See live fares</button></div>`;
   }).join('');
+}
+
+// ---------- keys, live prices (Kiwi), calendar, AI outlook, tracker ----------
+function kiwiKey() { return sget('kiwi_key', ''); }
+function anthKey() { return sget('anthropic_key', ''); }
+function saveKeys() {
+  sset('kiwi_key', document.getElementById('kiwiKey').value.trim());
+  sset('anthropic_key', document.getElementById('anthKey').value.trim());
+  alert('Saved in this browser only. Prices and the calendar will now load live fares.');
+  loadRoutePrices();
+  if (CURRENT) loadDestPrices(CURRENT);
+}
+const dmy = d => `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
+async function kiwiSearch(from, to, depFrom, depTo, retFrom, retTo, limit) {
+  const key = kiwiKey();
+  if (!key) return null;
+  let url = `https://api.tequila.kiwi.com/v2/search?fly_from=${from}&fly_to=${to}` +
+    `&date_from=${dmy(depFrom)}&date_to=${dmy(depTo)}&curr=USD&sort=price&limit=${limit || 1}` +
+    `&adults=${(CURRENT && CURRENT.pax) || 1}&max_stopovers=0`;
+  if (retFrom) url += `&return_from=${dmy(retFrom)}&return_to=${dmy(retTo || retFrom)}&flight_type=round`;
+  else url += '&flight_type=oneway';
+  const r = await fetch(url, { headers: { apikey: key } });
+  if (!r.ok) throw new Error('Kiwi ' + r.status);
+  return (await r.json()).data || [];
+}
+async function loadDestPrices(trip) {
+  const els = document.querySelectorAll('[id^="px-"]');
+  if (!els.length) return;
+  if (!kiwiKey()) {
+    els.forEach(el => el.textContent = '💲 Add a free Kiwi API key below to see the live price right here — or tap a booking site.');
+    return;
+  }
+  const { dep, ret } = tripDates(trip);
+  for (const el of els) {
+    const to = el.id.slice(3);
+    el.textContent = '💲 Fetching live fares (Kiwi.com data)…';
+    try {
+      const data = await kiwiSearch(trip.origin, to, dep, dep, ret, ret, 1);
+      el.textContent = data.length
+        ? `💲 From $${Math.round(data[0].price)} ${ret ? 'round trip' : 'one way'} · ${data[0].airlines.join('/')} · live via Kiwi.com`
+        : '💲 No direct fares found for those dates — try the booking sites.';
+    } catch (e) { el.textContent = '💲 Live fare check failed (check the Kiwi key) — booking sites have prices.'; }
+  }
+}
+async function loadRoutePrices() {
+  if (!kiwiKey()) return;
+  const [fri, sun] = nextWeekend();
+  for (const [, code] of ROUTES) {
+    const el = document.getElementById('rp-' + code);
+    if (!el) continue;
+    try {
+      const data = await kiwiSearch(HOME, code, fri, fri, sun, sun, 1);
+      el.textContent = data.length ? `💲 From $${Math.round(data[0].price)} round trip · live via Kiwi.com` : '💲 No direct fares that weekend.';
+    } catch (e) { el.textContent = '💲 Live fare check failed — tap See live fares.'; }
+  }
+}
+
+// ----- calendar -----
+let CAL_OFFSET = 0, CAL_SEL = { dep: null, ret: null }, CAL_ROUTE = null, CAL_PRICES = {};
+function calShift(n) { CAL_OFFSET += n; CAL_PRICES = {}; renderCalendar(); }
+function renderCalendar() {
+  const out = document.getElementById('calOut');
+  document.getElementById('calRouteLabel').textContent =
+    CAL_ROUTE ? `${CAL_ROUTE.from} → ${CAL_ROUTE.to}` : 'this route (pick a destination first)';
+  const base = new Date(); base.setDate(1); base.setMonth(base.getMonth() + CAL_OFFSET);
+  let html = '<div style="display:flex; gap:18px; flex-wrap:wrap">';
+  for (let m = 0; m < 2; m++) {
+    const first = new Date(base.getFullYear(), base.getMonth() + m, 1);
+    const y = first.getFullYear(), mo = first.getMonth();
+    const days = new Date(y, mo + 1, 0).getDate();
+    const startDay = new Date(y, mo, 1).getDay();
+    html += `<div><b>${first.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</b>
+      <table style="border-collapse:collapse; font-size:13px"><tr>${['Su','Mo','Tu','We','Th','Fr','Sa'].map(d => `<th style="padding:3px 6px">${d}</th>`).join('')}</tr><tr>`;
+    for (let i = 0; i < startDay; i++) html += '<td></td>';
+    for (let d = 1; d <= days; d++) {
+      const date = new Date(y, mo, d);
+      const key = iso(date);
+      const past = date < new Date(new Date().toDateString());
+      const sel = (CAL_SEL.dep && key === iso(CAL_SEL.dep)) || (CAL_SEL.ret && key === iso(CAL_SEL.ret));
+      const inRange = CAL_SEL.dep && CAL_SEL.ret && date > CAL_SEL.dep && date < CAL_SEL.ret;
+      const price = CAL_PRICES[key];
+      html += `<td style="padding:3px 6px; text-align:center; border-radius:6px; cursor:${past ? 'default' : 'pointer'}; ` +
+        `${sel ? 'background:#2f6fed; color:#fff;' : inRange ? 'background:var(--card2);' : ''} ${past ? 'opacity:.35' : ''}" ` +
+        `${past ? '' : `onclick="calPick('${key}')"`}>${d}${price ? `<div style="font-size:11px">$${price}</div>` : ''}</td>`;
+      if ((startDay + d) % 7 === 0) html += '</tr><tr>';
+    }
+    html += '</tr></table></div>';
+  }
+  out.innerHTML = html + '</div>';
+  const ct = document.getElementById('calTrip');
+  if (CAL_SEL.dep) {
+    const trip = { origin: CAL_ROUTE ? CAL_ROUTE.from : HOME, destination: CAL_ROUTE ? CAL_ROUTE.to : null,
+      depart: CAL_SEL.dep, ret: CAL_SEL.ret, pax: 1, cabin: 'economy', oneWay: !CAL_SEL.ret };
+    ct.innerHTML = `<p class="small">Selected: depart <b>${iso(CAL_SEL.dep)}</b>${CAL_SEL.ret ? ` · return <b>${iso(CAL_SEL.ret)}</b>` : ' · pick a return day (or book one way)'}</p>` +
+      (CAL_ROUTE ? `<button style="padding:6px 12px; font-size:13px" onclick="window.open('${bookingUrl(trip)}', '_blank')">Open the booking page for ${trip.origin} → ${trip.destination}</button>` : '<span class="small">Describe or type a trip above first so the calendar knows the route.</span>');
+  } else ct.innerHTML = '<span class="small">No dates picked yet.</span>';
+}
+function calPick(key) {
+  const d = new Date(key + 'T12:00:00');
+  if (!CAL_SEL.dep || (CAL_SEL.dep && CAL_SEL.ret)) { CAL_SEL = { dep: d, ret: null }; }
+  else if (d > CAL_SEL.dep) CAL_SEL.ret = d;
+  else CAL_SEL = { dep: d, ret: null };
+  renderCalendar();
+}
+async function loadCalPrices() {
+  if (!CAL_ROUTE) { alert('First describe or type a trip above so the calendar knows which route to price.'); return; }
+  if (!kiwiKey()) { alert('Add your free Kiwi API key in the prices section first — that is what paints fares onto the days.'); return; }
+  const base = new Date(); base.setDate(1); base.setMonth(base.getMonth() + CAL_OFFSET);
+  const end = new Date(base.getFullYear(), base.getMonth() + 2, 0);
+  try {
+    const data = await kiwiSearch(CAL_ROUTE.from, CAL_ROUTE.to, base, end, null, null, 250);
+    CAL_PRICES = {};
+    for (const f of data) {
+      const day = (f.local_departure || '').slice(0, 10);
+      if (day && (!CAL_PRICES[day] || f.price < CAL_PRICES[day])) CAL_PRICES[day] = Math.round(f.price);
+    }
+    renderCalendar();
+  } catch (e) { alert('Price load failed — check the Kiwi key.'); }
+}
+
+// ----- AI price-drop outlook -----
+function heuristicOutlook(daysOut, departDate) {
+  let p = daysOut > 60 ? 62 : daysOut > 45 ? 58 : daysOut > 30 ? 48 : daysOut > 21 ? 38 :
+          daysOut > 14 ? 28 : daysOut > 7 ? 18 : daysOut > 3 ? 12 : 6;
+  const peak = (departDate.getMonth() === 11 && departDate.getDate() >= 18) ||
+    (departDate.getMonth() === 10 && departDate.getDate() >= 20) ||
+    (departDate.getMonth() === 2 && departDate.getDate() >= 10 && departDate.getDate() <= 25);
+  if (peak) p -= 10;
+  if ([0, 5, 6].includes(departDate.getDay())) p -= 3;
+  return { p: Math.max(3, Math.min(85, p)),
+    reason: `Fares typically keep softening until ~3 weeks out, then climb steeply inside 14 and 7 days. You are ${daysOut} days out${peak ? ', in a peak travel window, which firms prices up' : ''}.` };
+}
+async function priceOutlook() {
+  const out = document.getElementById('outlookOut');
+  const trip = (CAL_SEL.dep && CAL_ROUTE)
+    ? { origin: CAL_ROUTE.from, destination: CAL_ROUTE.to, depart: CAL_SEL.dep, ret: CAL_SEL.ret }
+    : CURRENT;
+  if (!trip || !trip.destination || !trip.depart) {
+    out.innerHTML = '<span class="small">First describe a trip above (destination + date) or pick dates on the calendar — the outlook needs a route and a departure date.</span>';
+    return;
+  }
+  const daysOut = Math.max(0, Math.round((trip.depart - new Date(new Date().toDateString())) / 86400000));
+  let price = null;
+  if (kiwiKey()) {
+    out.innerHTML = '<span class="small">Checking the live fare, then forecasting…</span>';
+    try {
+      const data = await kiwiSearch(trip.origin, trip.destination, trip.depart, trip.depart, trip.ret, trip.ret, 1);
+      if (data.length) price = Math.round(data[0].price);
+    } catch (e) { /* fall through without a price */ }
+  }
+  const key = anthKey();
+  if (key) {
+    try {
+      const r = await fetch('https://api.anthropic.com/v1/messages', {
+        method: 'POST',
+        headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01',
+          'anthropic-dangerous-direct-browser-access': 'true', 'content-type': 'application/json' },
+        body: JSON.stringify({ model: 'claude-sonnet-4-5', max_tokens: 300,
+          messages: [{ role: 'user', content:
+            `Route ${trip.origin} to ${trip.destination}, departing ${iso(trip.depart)} (${daysOut} days from now)${price ? `, current cheapest fare $${price}` : ''}. ` +
+            `Estimate the probability (0-100) that the fare drops at least 5% before it starts its final pre-departure climb, using typical airline pricing patterns (advance-purchase windows at 21/14/7 days, day-of-week and seasonality effects). ` +
+            `Reply ONLY with JSON: {"probability": <int>, "reason": "<one sentence>"}` }] })
+      });
+      const j = await r.json();
+      const parsed = JSON.parse((j.content[0].text || '').match(/\{[\s\S]*\}/)[0]);
+      out.innerHTML = outlookHtml(trip, price, parsed.probability, parsed.reason, 'AI estimate (Claude, with your key)');
+      return;
+    } catch (e) { /* fall back to the heuristic below */ }
+  }
+  const h = heuristicOutlook(daysOut, trip.depart);
+  out.innerHTML = outlookHtml(trip, price, h.p, h.reason, 'Rules-based estimate (add an Anthropic key for the AI version)');
+}
+function outlookHtml(trip, price, p, reason, method) {
+  return `<p><b>${trip.origin} → ${trip.destination}</b> · departs ${iso(trip.depart)}${price ? ` · live fare now <b>$${price}</b>` : ''}</p>
+    <p>Chance the price drops before the final climb: <b>${p}%</b></p>
+    <div style="background:var(--card2); border-radius:8px; height:14px; overflow:hidden"><div style="width:${p}%; height:14px; background:${p >= 50 ? '#2e9e5b' : p >= 30 ? '#d9a441' : '#c44536'}"></div></div>
+    <p class="small">${reason}</p>
+    <p class="small">${method}. A forecast, not a guarantee — if the fare already fits your budget, booking beats gambling.</p>`;
+}
+
+// ----- live flight tracker (OpenSky + friends) -----
+const ICAO_PREFIX = { UA: ['UAL', 'United'], AA: ['AAL', 'American'], DL: ['DAL', 'Delta'],
+  WN: ['SWA', 'Southwest'], B6: ['JBU', 'JetBlue'], AS: ['ASA', 'Alaska'], F9: ['FFT', 'Frontier'],
+  NK: ['NKS', 'Spirit'], HA: ['HAL', 'Hawaiian'], AC: ['ACA', 'Air Canada'], BA: ['BAW', 'British Airways'],
+  LH: ['DLH', 'Lufthansa'], AF: ['AFR', 'Air France'], VS: ['VIR', 'Virgin Atlantic'],
+  EK: ['UAE', 'Emirates'], QR: ['QTR', 'Qatar Airways'], NH: ['ANA', 'ANA'], JL: ['JAL', 'Japan Airlines'] };
+function trackFlight() {
+  const raw = (document.getElementById('flightNo').value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const out = document.getElementById('trackOut');
+  const m = raw.match(/^([A-Z]{1,3})(\d{1,4}[A-Z]?)$/);
+  if (!m) { out.innerHTML = '<span class="small">Enter a flight number like UA1234 or DL456.</span>'; return; }
+  const [, prefix, num] = m;
+  const known = ICAO_PREFIX[prefix];
+  const callsign = known ? known[0] + num : raw;
+  const airline = known ? known[1] : 'Airline code ' + prefix;
+  const opensky = 'https://opensky-network.org/map';
+  const flightaware = `https://www.flightaware.com/live/flight/${callsign}`;
+  const fr24 = `https://www.flightradar24.com/${callsign}`;
+  out.innerHTML = `<div style="border:1px solid var(--line); border-radius:12px; padding:12px">
+    <h3 style="margin:0 0 4px">✈️ ${airline} ${prefix}${num} <span class="small">(callsign ${callsign})</span></h3>
+    <p class="small">Live position, altitude, speed and heading for this flight — pick a live map:</p>
+    <button style="padding:6px 12px; font-size:13px" onclick="window.open('${opensky}', '_blank')">OpenSky live map</button>
+    <button class="ghost" style="padding:6px 12px; font-size:13px" onclick="window.open('${flightaware}', '_blank')">FlightAware live details</button>
+    <button class="ghost" style="padding:6px 12px; font-size:13px" onclick="window.open('${fr24}', '_blank')">FlightRadar24</button>
+    <p class="small" style="margin-top:8px">Why links instead of embedded data? OpenSky's data API only allows reads from opensky-network.org itself, so no outside webpage can pull its feed directly — its own live map is the real OpenSky UI. FlightAware shows the richest per-flight details (route, aircraft, times).</p>
+  </div>`;
+}
+function popOutTracker() {
+  const fn = (document.getElementById('flightNo').value || '').trim();
+  window.open(location.pathname + (fn ? '?track=' + encodeURIComponent(fn) : ''), '_blank', 'width=460,height=700');
 }
 
 renderAuth();
 renderWatches();
 renderRoutes();
+loadRoutePrices();
+document.getElementById('kiwiKey').value = kiwiKey();
+document.getElementById('anthKey').value = anthKey();
+renderCalendar();
+const trackParam = new URLSearchParams(location.search).get('track');
+if (trackParam) { document.getElementById('flightNo').value = trackParam; trackFlight(); }
 </script>
 </body></html>
