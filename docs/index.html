@@ -79,6 +79,12 @@
     <input id="kiwiKey" type="password" placeholder="Kiwi (Tequila) API key — free">
     <p class="small" style="margin:8px 0 4px">Optional: your Anthropic API key powers the AI price-drop prediction (also stays in your browser). Without it, a transparent rules-based estimate is used.</p>
     <input id="anthKey" type="password" placeholder="Anthropic API key (optional)">
+    <p class="small" style="margin:8px 0 4px">Aircraft body preference — prices below show the cheapest fare that matches:</p>
+    <select id="bodyFilter" onchange="saveBodyFilter()">
+      <option value="any">Any aircraft</option>
+      <option value="wide">Wide-body only (777, 787, A350…)</option>
+      <option value="narrow">Narrow-body only (737, A320…)</option>
+    </select>
     <div class="row" style="margin-top:8px">
       <button onclick="saveKeys()">Save keys</button>
       <button class="ghost" onclick="priceOutlook()">🔮 Will my flight's price drop?</button>
@@ -294,13 +300,15 @@ let CURRENT = null;
 function understand() {
   const trip = parseRequest(document.getElementById('request').value);
   CURRENT = trip;
+  LAST_TRIP = trip;
   const out = document.getElementById('tripOut');
   const fmt = d => d ? d.toLocaleDateString(undefined, { weekday:'short', month:'short', day:'numeric', year:'numeric' }) : '?';
   let html = `<p><b>${trip.origin} → ${trip.destination || '?'}</b> · depart ${fmt(trip.depart)}` +
     (trip.ret ? ` · return ${fmt(trip.ret)}` : trip.oneWay ? ' · one way' : '') +
     ` · ${trip.pax} passenger(s), ${trip.cabin}</p>`;
   if (trip.destination && trip.depart) {
-    html += `<button onclick="window.open(bookingUrl(CURRENT), '_blank')">Open the booking page</button>
+    html += `<p class="small" id="mainPrice">💲 ${kiwiKey() ? 'Fetching the live fare…' : 'Add a Kiwi key in the prices section to see the live fare here.'}</p>
+    <button onclick="window.open(bookingUrl(CURRENT), '_blank')">Open the booking page</button>
       <div class="row" style="margin-top:8px">
         <input id="watchPrice" type="number" placeholder="Best price you saw ($)">
         <button class="ghost" onclick="addWatch()">＋ Watch this trip's price</button>
@@ -318,7 +326,18 @@ function understand() {
   out.innerHTML = html;
   loadDestWeather();
   loadDestPrices(trip);
+  loadMainPrice();
   if (trip.destination) { CAL_ROUTE = { from: trip.origin, to: trip.destination }; renderCalendar(); }
+}
+async function loadMainPrice() {
+  const el = document.getElementById('mainPrice');
+  if (!el || !CURRENT || !CURRENT.destination || !CURRENT.depart || !kiwiKey()) return;
+  try {
+    const best = await kiwiBest(CURRENT.origin, CURRENT.destination, CURRENT.depart, CURRENT.ret, CURRENT.pax);
+    el.textContent = best
+      ? `💲 From $${best.price} ${CURRENT.ret ? 'round trip' : 'one way'} · ${best.airlines.join('/')}${bodyLabel(best)} · live via Kiwi.com`
+      : (bodyFilter() !== 'any' ? `💲 No ${bodyFilter()}-body fares for those dates — try “Any aircraft”.` : '💲 No fares found for those dates.');
+  } catch (e) { el.textContent = '💲 Live fare check failed (check the Kiwi key).'; }
 }
 function addWatch() {
   const price = parseFloat(document.getElementById('watchPrice').value);
@@ -507,17 +526,56 @@ function anthKey() { return sget('anthropic_key', ''); }
 function saveKeys() {
   sset('kiwi_key', document.getElementById('kiwiKey').value.trim());
   sset('anthropic_key', document.getElementById('anthKey').value.trim());
-  alert('Saved in this browser only. Prices and the calendar will now load live fares.');
-  loadRoutePrices();
-  if (CURRENT) loadDestPrices(CURRENT);
+  alert('Saved in this browser only. Prices everywhere on the page will now refresh with live fares.');
+  refreshAllPrices();
 }
 const dmy = d => `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
-async function kiwiSearch(from, to, depFrom, depTo, retFrom, retTo, limit) {
+let LAST_TRIP = null;
+// Aircraft body classification from Kiwi equipment codes (e.g. 738, 77W, 359).
+const WIDE_CODES = ['747', '767', '777', '787', '330', '340', '350', '380'];
+function classifyBody(equipment) {
+  if (!equipment) return null;
+  const code = String(equipment).toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const num = code.replace(/^[A-Z]+/, '');
+  if (WIDE_CODES.some(w => num.startsWith(w) || code.includes(w))) return 'wide';
+  if (/^(73|31|32|22|E1|E2|CR|AT|DH|SU9|CS)/.test(num) || /^(A2|A3(?!3|4|5)|B7(?!4|6|7|8)|73)/.test(code)) return 'narrow';
+  return 'narrow'; // anything not a known wide-body is a narrow-body in practice
+}
+function bodyFilter() { return sget('body_filter', 'any'); }
+function saveBodyFilter() {
+  sset('body_filter', document.getElementById('bodyFilter').value);
+  refreshAllPrices();
+}
+function bodyLabel(offer) {
+  if (!offer) return '';
+  const b = offer.body === 'wide' ? 'wide-body' : offer.body === 'narrow' ? 'narrow-body' : null;
+  return b ? ` · ${b}${offer.equipment ? ` (${offer.equipment})` : ''}` : '';
+}
+// Cheapest fare honoring the body-type preference. Fetches a page of results
+// and picks the first whose aircraft matches; equipment is not published for
+// every fare, and those are labeled rather than silently treated as matches.
+async function kiwiBest(from, to, dep, ret, pax) {
+  const data = await kiwiSearch(from, to, dep, dep, ret, ret, 25, pax);
+  if (!data.length) return null;
+  const shape = f => ({ price: Math.round(f.price), airlines: f.airlines || [],
+    equipment: (f.route && f.route[0] && f.route[0].equipment) || null,
+    body: classifyBody(f.route && f.route[0] && f.route[0].equipment) });
+  const bf = bodyFilter();
+  if (bf === 'any') return shape(data[0]);
+  const match = data.map(shape).find(o => o.body === bf);
+  return match || null;
+}
+function refreshAllPrices() {
+  loadRoutePrices();
+  if (LAST_TRIP) loadDestPrices(LAST_TRIP);
+  if (CURRENT && CURRENT.destination && CURRENT.depart) loadMainPrice();
+}
+async function kiwiSearch(from, to, depFrom, depTo, retFrom, retTo, limit, pax) {
   const key = kiwiKey();
   if (!key) return null;
   let url = `https://api.tequila.kiwi.com/v2/search?fly_from=${from}&fly_to=${to}` +
     `&date_from=${dmy(depFrom)}&date_to=${dmy(depTo)}&curr=USD&sort=price&limit=${limit || 1}` +
-    `&adults=${(CURRENT && CURRENT.pax) || 1}&max_stopovers=0`;
+    `&adults=${pax || (CURRENT && CURRENT.pax) || 1}&partner_market=us&locale=en`;
   if (retFrom) url += `&return_from=${dmy(retFrom)}&return_to=${dmy(retTo || retFrom)}&flight_type=round`;
   else url += '&flight_type=oneway';
   const r = await fetch(url, { headers: { apikey: key } });
@@ -536,10 +594,12 @@ async function loadDestPrices(trip) {
     const to = el.id.slice(3);
     el.textContent = '💲 Fetching live fares (Kiwi.com data)…';
     try {
-      const data = await kiwiSearch(trip.origin, to, dep, dep, ret, ret, 1);
-      el.textContent = data.length
-        ? `💲 From $${Math.round(data[0].price)} ${ret ? 'round trip' : 'one way'} · ${data[0].airlines.join('/')} · live via Kiwi.com`
-        : '💲 No direct fares found for those dates — try the booking sites.';
+      const best = await kiwiBest(trip.origin, to, dep, ret, trip.pax);
+      el.textContent = best
+        ? `💲 From $${best.price} ${ret ? 'round trip' : 'one way'} · ${best.airlines.join('/')}${bodyLabel(best)} · live via Kiwi.com`
+        : (bodyFilter() !== 'any'
+            ? `💲 No ${bodyFilter()}-body fares found for those dates — try “Any aircraft”.`
+            : '💲 No fares found for those dates — try the booking sites.');
     } catch (e) { el.textContent = '💲 Live fare check failed (check the Kiwi key) — booking sites have prices.'; }
   }
 }
@@ -550,8 +610,9 @@ async function loadRoutePrices() {
     const el = document.getElementById('rp-' + code);
     if (!el) continue;
     try {
-      const data = await kiwiSearch(HOME, code, fri, fri, sun, sun, 1);
-      el.textContent = data.length ? `💲 From $${Math.round(data[0].price)} round trip · live via Kiwi.com` : '💲 No direct fares that weekend.';
+      const best = await kiwiBest(HOME, code, fri, sun, 1);
+      el.textContent = best ? `💲 From $${best.price} round trip${bodyLabel(best)} · live via Kiwi.com`
+        : (bodyFilter() !== 'any' ? `💲 No ${bodyFilter()}-body fares that weekend.` : '💲 No fares that weekend.');
     } catch (e) { el.textContent = '💲 Live fare check failed — tap See live fares.'; }
   }
 }
@@ -607,13 +668,16 @@ async function loadCalPrices() {
   if (!CAL_ROUTE) { alert('First describe or type a trip above so the calendar knows which route to price.'); return; }
   if (!kiwiKey()) { alert('Add your free Kiwi API key in the prices section first — that is what paints fares onto the days.'); return; }
   const base = new Date(); base.setDate(1); base.setMonth(base.getMonth() + CAL_OFFSET);
-  const end = new Date(base.getFullYear(), base.getMonth() + 2, 0);
   try {
-    const data = await kiwiSearch(CAL_ROUTE.from, CAL_ROUTE.to, base, end, null, null, 250);
     CAL_PRICES = {};
-    for (const f of data) {
-      const day = (f.local_departure || '').slice(0, 10);
-      if (day && (!CAL_PRICES[day] || f.price < CAL_PRICES[day])) CAL_PRICES[day] = Math.round(f.price);
+    for (let m = 0; m < 2; m++) {
+      const mStart = new Date(base.getFullYear(), base.getMonth() + m, 1);
+      const mEnd = new Date(base.getFullYear(), base.getMonth() + m + 1, 0);
+      const data = await kiwiSearch(CAL_ROUTE.from, CAL_ROUTE.to, mStart, mEnd, null, null, 250, 1);
+      for (const f of data || []) {
+        const day = (f.local_departure || '').slice(0, 10);
+        if (day && (!CAL_PRICES[day] || f.price < CAL_PRICES[day])) CAL_PRICES[day] = Math.round(f.price);
+      }
     }
     renderCalendar();
   } catch (e) { alert('Price load failed — check the Kiwi key.'); }
@@ -645,8 +709,8 @@ async function priceOutlook() {
   if (kiwiKey()) {
     out.innerHTML = '<span class="small">Checking the live fare, then forecasting…</span>';
     try {
-      const data = await kiwiSearch(trip.origin, trip.destination, trip.depart, trip.depart, trip.ret, trip.ret, 1);
-      if (data.length) price = Math.round(data[0].price);
+      const best = await kiwiBest(trip.origin, trip.destination, trip.depart, trip.ret, trip.pax);
+      if (best) price = best.price;
     } catch (e) { /* fall through without a price */ }
   }
   const key = anthKey();
@@ -716,9 +780,9 @@ function sendChat() {
       `<button style="padding:5px 12px; font-size:13px; margin-top:6px" onclick="window.open('${bookingUrl({ ...trip, depart: trip.depart || nextWeekend()[0], ret: trip.ret || (trip.depart ? null : nextWeekend()[1]) })}', '_blank')">Open the booking page</button> ` +
       `<button class="ghost" style="padding:5px 12px; font-size:13px" onclick="priceOutlook()">🔮 Will the price drop?</button>`);
     if (kiwiKey() && trip.depart) {
-      kiwiSearch(trip.origin, trip.destination, trip.depart, trip.depart, trip.ret, trip.ret, 1)
-        .then(data => { const el = bubble.querySelector(`#chatpx-${trip.destination}`);
-          if (el) el.textContent = data.length ? `💲 From $${Math.round(data[0].price)} · live via Kiwi.com` : '💲 No direct fares found for those dates.'; })
+      kiwiBest(trip.origin, trip.destination, trip.depart, trip.ret, trip.pax)
+        .then(best => { const el = bubble.querySelector(`#chatpx-${trip.destination}`);
+          if (el) el.textContent = best ? `💲 From $${best.price}${bodyLabel(best)} · live via Kiwi.com` : '💲 No matching fares found for those dates.'; })
         .catch(() => {});
     }
     CAL_ROUTE = { from: trip.origin, to: trip.destination }; renderCalendar();
@@ -780,6 +844,7 @@ renderRoutes();
 loadRoutePrices();
 document.getElementById('kiwiKey').value = kiwiKey();
 document.getElementById('anthKey').value = anthKey();
+document.getElementById('bodyFilter').value = bodyFilter();
 renderCalendar();
 const trackParam = new URLSearchParams(location.search).get('track');
 if (trackParam) { document.getElementById('flightNo').value = trackParam; trackFlight(); }
